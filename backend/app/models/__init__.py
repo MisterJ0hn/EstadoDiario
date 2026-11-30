@@ -13,6 +13,7 @@ relaciones expresadas como string, porque esas clases todavía no se cargaron.
 
 from app.models import (  # noqa: F401
     api_llamado_estado_diario,
+    archivo_causa_detalle,
     audiencia,
     causa,
     causa_corte,

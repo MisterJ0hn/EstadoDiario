@@ -18,6 +18,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.database import BaseTenant
 from app.models.audiencia import Audiencia
 from app.models.causa import ORIGEN_DATO_API, Causa
+from app.models.archivo_causa_detalle import ArchivoCausaDetalle
 from app.models.causa_corte import CausaCorte
 from app.models.estado_diario import EstadoDiario
 from app.models.estado_diario_corte import EstadoDiarioCorte
@@ -49,6 +50,7 @@ def db():
             MovimientoCorte.__table__,
             Causa.__table__,
             CausaCorte.__table__,
+            ArchivoCausaDetalle.__table__,
             Audiencia.__table__,
             Jurisdiccion.__table__,
             LogActividades.__table__,

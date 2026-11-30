@@ -84,6 +84,11 @@ class EstadoDiarioOrigen(BaseTenant):
     causas_corte: Mapped[List["CausaCorte"]] = relationship(
         "CausaCorte", back_populates="estado_diario_origen", cascade="all, delete-orphan"
     )
+    # Lo que trajo el Excel de Causas, fila por fila y sin deduplicar: el historial
+    # de cada carga (la cartera vigente vive en `causas` y `causas_corte`).
+    detalle_causas: Mapped[List["ArchivoCausaDetalle"]] = relationship(
+        "ArchivoCausaDetalle", back_populates="estado_diario_origen", cascade="all, delete-orphan"
+    )
     # Sin delete-orphan, a diferencia de los otros dos: una audiencia sobrevive
     # a sus archivos porque se deduplica entre cargas traslapadas y
     # `estado_diario_origen_id` apunta solo al último que la trajo. Borrar ese

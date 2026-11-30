@@ -231,6 +231,7 @@ INDICES_UNICOS_TENANT: list[tuple[str, ...]] = []
 # aprovisionar en vez de a las semanas, con un "relation does not exist".
 TABLAS_TENANT = (
     "api_llamado_estado_diario",
+    "archivo_causa_detalle",
     "audiencia",
     "causa",
     "causa_corte",

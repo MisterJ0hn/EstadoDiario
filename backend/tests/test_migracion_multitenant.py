@@ -142,6 +142,8 @@ def test_todas_las_tablas_del_tenant_se_copian_o_se_justifican():
     #   madre (se reimportan al cargar el archivo siguiente).
     # - `causa` / `causa_corte`: el reporte de Causas es posterior a la
     #   migración; una instalación vieja nunca lo importó.
+    # - `archivo_causa_detalle`: el historial de lo que trajo cada Excel de
+    #   Causas, posterior a la migración y a ese mismo reporte.
     # - `usuario_password_historial`: el historial de contraseñas es posterior
     #   y no hay nada que copiar. Que nazca vacío no abre un hueco: la clave
     #   vigente se veta igual, porque sale del propio usuario y no del
@@ -157,6 +159,7 @@ def test_todas_las_tablas_del_tenant_se_copian_o_se_justifican():
         "movimiento_corte",
         "causa",
         "causa_corte",
+        "archivo_causa_detalle",
         "usuario_password_historial",
         "webhook_envio",
         "pjud_copia",

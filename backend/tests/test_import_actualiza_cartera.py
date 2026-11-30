@@ -204,3 +204,36 @@ def test_depuracion_del_legado(db):
     assert _vigentes(db) == ["C-1-2020", "C-2-2020", "C-4-2020", "C-9-2020"]
     assert db.query(Causa).count() == 5  # + la retirada C-3
     assert depurar_versiones_anteriores(db)["borradas"] == 0  # idempotente
+
+
+# ── Historial: archivo_causa_detalle ─────────────────────────────────────────
+
+def test_detalle_guarda_lo_que_trajo_cada_carga_sin_deduplicar(db, monkeypatch):
+    from app.models.archivo_causa_detalle import ArchivoCausaDetalle
+
+    repetida = _civil("C-1-2026")
+    r1 = _cargar(db, monkeypatch, RUT_A, 1, [repetida, dict(repetida, estado_causa="Concluido"),
+                                              _civil("C-2-2026"), _apelacion("100")])
+    r2 = _cargar(db, monkeypatch, RUT_A, 2, [_civil("C-1-2026"), _civil("C-3-2026")])
+
+    # La cartera se actualiza (vigente), el historial conserva cada carga entera.
+    assert db.query(Causa).count() == 3  # C-1, C-2 (retirada), C-3
+    d1 = db.query(ArchivoCausaDetalle).filter_by(estado_diario_origen_id=r1["origen_id"]).all()
+    d2 = db.query(ArchivoCausaDetalle).filter_by(estado_diario_origen_id=r2["origen_id"]).all()
+    assert len(d1) == 4  # incluye la repetida
+    assert len(d2) == 2
+    assert sorted(d.estado_causa for d in d1 if d.rol == "C-1-2026") == ["Concluido", "Tramitación"]
+    assert {d.hoja for d in d1} == {"Civil", "apelaciones"}
+    assert [d.fila for d in d1 if d.hoja == "Civil"] == [1, 2, 3]
+    ap = next(d for d in d1 if d.hoja == "apelaciones")
+    assert (ap.rol, ap.era, ap.corte, ap.estado_procesal) == ("100", "2026", "C.A. de Santiago", "En Tramitación")
+
+
+def test_detalle_se_borra_con_su_archivo(db, monkeypatch):
+    from app.models.archivo_causa_detalle import ArchivoCausaDetalle
+
+    r = _cargar(db, monkeypatch, RUT_A, 1, [_civil("C-1-2026")])
+    assert db.query(ArchivoCausaDetalle).count() == 1
+    db.delete(db.get(EstadoDiarioOrigen, r["origen_id"]))
+    db.commit()
+    assert db.query(ArchivoCausaDetalle).count() == 0

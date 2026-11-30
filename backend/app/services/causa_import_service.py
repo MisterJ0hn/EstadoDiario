@@ -33,6 +33,7 @@ import xlrd
 from sqlalchemy.orm import Session
 
 from app.core.estados_causa import esta_finalizada
+from app.models.archivo_causa_detalle import ArchivoCausaDetalle
 from app.models.causa import ORIGEN_DATO_API, ORIGEN_DATO_CAUSAS, Causa
 from app.models.causa_corte import CausaCorte
 from app.models.estado_diario_origen import EstadoDiarioOrigen
@@ -402,6 +403,42 @@ class CausaImportService:
     # quedan registrados (RUT, fecha, nombre y `url` del original en disco) como
     # historia para auditar, pero ya sin filas: la tabla es solo lo vigente.
 
+    @staticmethod
+    def _guardar_detalle(db: Session, origen_id: int, filas: list[dict]) -> int:
+        """Guarda cada fila del Excel tal como vino (ver `ArchivoCausaDetalle`).
+
+        Va ANTES del cruce y de la deduplicación y no los comparte: es lo que el
+        archivo dijo, repeticiones incluidas, para poder analizar entre cargas.
+        """
+        orden: dict[str, int] = {}
+        detalle = []
+        for fila in filas:
+            hoja = fila.get("tipo") or fila.get("materia") or ""
+            orden[hoja] = orden.get(hoja, 0) + 1
+            detalle.append(
+                ArchivoCausaDetalle(
+                    estado_diario_origen_id=origen_id,
+                    hoja=hoja,
+                    fila=orden[hoja],
+                    tipo_causa=fila.get("tipo_causa"),
+                    rol=fila.get("rol"),
+                    ruc=fila.get("ruc"),
+                    tribunal=fila.get("tribunal"),
+                    estado_causa=fila.get("estado_causa"),
+                    era=fila.get("era"),
+                    tipo_libro=fila.get("tipo_libro"),
+                    corte=fila.get("corte"),
+                    ubicacion=fila.get("ubicacion"),
+                    fecha_ubicacion=fila.get("fecha_ubicacion"),
+                    estado_procesal=fila.get("estado_procesal"),
+                    fecha_ingreso=fila.get("fecha_ingreso"),
+                    caratulado=fila.get("caratulado"),
+                    institucion=fila.get("institucion"),
+                )
+            )
+        db.add_all(detalle)
+        return len(detalle)
+
     def _origenes_previos_del_rut(self, rut: str, origen_nuevo_id: int) -> list[int]:
         """Los archivos de Causas anteriores de ese mismo RUT."""
         buscado = limpiar_rut(rut or "")
@@ -526,6 +563,9 @@ class CausaImportService:
         )
         self.db.add(origen)
         self.db.flush()  # asigna origen.id sin cerrar la transacción
+
+        # El historial de esta carga: todo lo que trajo el Excel, sin tocar.
+        self._guardar_detalle(self.db, origen.id, filas)
 
         previos = self._origenes_previos_del_rut(rut, origen.id)
         existentes_materia = self._existentes_materia(previos)
