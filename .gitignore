@@ -16,6 +16,7 @@ env/
 .env
 .env.*
 !.env.example
+docker-compose.yml
 
 # ── Uploads (archivos subidos por usuarios) ───
 backend/uploads/
