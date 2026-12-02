@@ -52,7 +52,9 @@ export function conservarDatosEnError<T extends { estado: string; causa?: unknow
   previa: T | null,
 ): T {
   const sincronizando = nueva.estado === 'sincronizando';
-  const conservable = sincronizando || nueva.estado === 'error';
+  // Una respuesta sin `causa` nunca borra lo que ya se está leyendo (salvo que
+  // falten credenciales, donde no hay nada que conservar y se avisa aparte).
+  const conservable = nueva.estado !== 'sin_credenciales';
   if (!conservable || !previa?.causa) return nueva;
   if (nueva.causa && !sincronizando) return nueva;
   const salida: Record<string, unknown> = { ...previa };
