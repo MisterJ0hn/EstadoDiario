@@ -39,17 +39,22 @@ const CAMPOS_DE_ESTADO = ['estado', 'mensaje', 'detalle_estado', 'ultimo_error',
  * reemplazara `datos` sin más, lo que se estaba leyendo desaparecería. Acá se
  * conserva la respuesta anterior y solo se le pone encima el estado nuevo.
  *
- * Solo actúa con `estado` `'sincronizando'` o `'error'`, sin `causa` nueva y
- * con `causa` en la respuesta anterior; en cualquier otro caso devuelve `nueva`
- * tal cual. `previa` tiene que ser de la misma causa (cada modal limpia
+ * Con `estado` `'sincronizando'` y `causa` ya a la vista, esta NO se reemplaza
+ * aunque la respuesta nueva traiga una (el backend puede devolver lecturas
+ * parciales o más delgadas mientras el job corre): la pantalla no se refresca
+ * hasta que la sincronización termine (`listo`/`error`). Con `'error'` solo se
+ * conserva si la respuesta nueva no trae `causa`. En cualquier otro caso
+ * devuelve `nueva` tal cual. `previa` tiene que ser de la misma causa (cada modal limpia
  * `datos` al cambiar de causa).
  */
 export function conservarDatosEnError<T extends { estado: string; causa?: unknown }>(
   nueva: T,
   previa: T | null,
 ): T {
-  const conservable = nueva.estado === 'error' || nueva.estado === 'sincronizando';
-  if (!conservable || nueva.causa || !previa?.causa) return nueva;
+  const sincronizando = nueva.estado === 'sincronizando';
+  const conservable = sincronizando || nueva.estado === 'error';
+  if (!conservable || !previa?.causa) return nueva;
+  if (nueva.causa && !sincronizando) return nueva;
   const salida: Record<string, unknown> = { ...previa };
   const origen = nueva as Record<string, unknown>;
   for (const campo of CAMPOS_DE_ESTADO) {
