@@ -24,3 +24,34 @@ export function pjudBotonTitulo(variante: PjudBotonVariante): string {
     default: return 'Aún no se ha sincronizado con el Poder Judicial';
   }
 }
+
+/** Campos de la respuesta de `Detalle PJUD` que describen cómo terminó la
+ *  sincronización (y no los datos de la causa). */
+const CAMPOS_DE_ESTADO = ['estado', 'mensaje', 'detalle_estado', 'ultimo_error', 'diagnostico'] as const;
+
+/**
+ * Cuando una sincronización falla, el modal tiene que avisarlo en rojo **sin
+ * quitar los datos que ya estaban a la vista**.
+ *
+ * Mientras la causa sincroniza, el modal pinta lo que el PJUD ya tenía. Si el
+ * job termina en error y el backend no logra entregar la causa en esa
+ * respuesta (`causa` nulo), reemplazar `datos` sin más borra de la pantalla
+ * justo lo que se estaba leyendo. Acá se conserva la respuesta anterior y solo
+ * se le pone encima el estado del fallo.
+ *
+ * Solo actúa con `estado: 'error'` y sin `causa` nueva; en cualquier otro caso
+ * devuelve `nueva` tal cual. Es seguro llamarlo siempre que `previa` sea de la
+ * misma causa (cada modal limpia `datos` al cambiar de causa).
+ */
+export function conservarDatosEnError<T extends { estado: string; causa?: unknown }>(
+  nueva: T,
+  previa: T | null,
+): T {
+  if (nueva.estado !== 'error' || nueva.causa || !previa?.causa) return nueva;
+  const salida: Record<string, unknown> = { ...previa };
+  const origen = nueva as Record<string, unknown>;
+  for (const campo of CAMPOS_DE_ESTADO) {
+    if (campo in origen) salida[campo] = origen[campo];
+  }
+  return salida as T;
+}

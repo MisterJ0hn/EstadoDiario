@@ -14,6 +14,7 @@ import {
   PjudMovimientosResponse,
 } from '@core/models/causa.model';
 import { CausaService } from '../../services/causa.service';
+import { conservarDatosEnError } from '@core/utils/pjud-estado';
 
 type TabPjud = 'historia' | 'litigantes' | 'notificaciones' | 'escritos' | 'exhortos' | 'piezas_exhorto';
 
@@ -798,6 +799,7 @@ export class PjudMovimientosModalComponent implements OnDestroy {
     this.detenerPolling();
     this._causa = c;
     if (c !== null) {
+      this.datos.set(null);
       this.tab.set('historia');
       this.cuadernoSel.set(null);
       this.verAnexos.set(false);
@@ -866,7 +868,7 @@ export class PjudMovimientosModalComponent implements OnDestroy {
     this.error.set(null);
     this.service.pjudMovimientos(causaId, forzar, cuaderno).subscribe({
       next: (res) => {
-        this.datos.set(res);
+        this.datos.set(conservarDatosEnError(res, this.datos()));
         if (res.estado === 'listo' && res.cuaderno_consultado_id != null) {
           this.cuadernoSel.set(res.cuaderno_consultado_id);
         }
@@ -896,7 +898,7 @@ export class PjudMovimientosModalComponent implements OnDestroy {
     this.pollTimer = setInterval(() => {
       this.service.pjudMovimientos(causaId, false, cuaderno).subscribe({
         next: (res) => {
-          this.datos.set(res);
+          this.datos.set(conservarDatosEnError(res, this.datos()));
           if (res.estado === 'listo' && res.cuaderno_consultado_id != null) {
             this.cuadernoSel.set(res.cuaderno_consultado_id);
           }

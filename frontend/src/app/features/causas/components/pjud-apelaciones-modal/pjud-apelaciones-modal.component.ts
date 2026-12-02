@@ -11,6 +11,7 @@ import {
   PjudPenalAnexoItem,
 } from '@core/models/causa.model';
 import { CausaService } from '../../services/causa.service';
+import { conservarDatosEnError } from '@core/utils/pjud-estado';
 
 type TabApelaciones = 'movimientos' | 'documentos' | 'liquidantes' | 'exhortos' | 'incompetencia';
 
@@ -621,7 +622,7 @@ export class PjudApelacionesModalComponent implements OnDestroy {
     this.error.set(null);
     this.service.pjudApelaciones(corteId, forzar).subscribe({
       next: (res) => {
-        this.datos.set(res);
+        this.datos.set(conservarDatosEnError(res, this.datos()));
         this.cargando.set(false);
         this.estadoPjud.emit({ causaId: corteId, estado: res.estado });
         if (res.estado === 'sincronizando') this.iniciarPolling(corteId);
@@ -642,7 +643,7 @@ export class PjudApelacionesModalComponent implements OnDestroy {
     this.pollTimer = setInterval(() => {
       this.service.pjudApelaciones(corteId, false).subscribe({
         next: (res) => {
-          this.datos.set(res);
+          this.datos.set(conservarDatosEnError(res, this.datos()));
           this.estadoPjud.emit({ causaId: corteId, estado: res.estado });
           if (res.estado !== 'sincronizando') this.detenerPolling();
         },

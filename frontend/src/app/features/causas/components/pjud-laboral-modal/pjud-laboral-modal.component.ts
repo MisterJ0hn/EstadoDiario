@@ -11,6 +11,7 @@ import {
   PjudLaboralMovimientosResponse,
 } from '@core/models/causa.model';
 import { CausaService } from '../../services/causa.service';
+import { conservarDatosEnError } from '@core/utils/pjud-estado';
 
 type TabLaboral =
   | 'movimiento'
@@ -730,6 +731,7 @@ export class PjudLaboralModalComponent implements OnDestroy {
     this.detenerPolling();
     this._causa = c;
     if (c !== null) {
+      this.datos.set(null);
       this.tab.set('movimiento');
       this.verTextoDemanda.set(false);
       this.verAudios.set(false);
@@ -781,7 +783,7 @@ export class PjudLaboralModalComponent implements OnDestroy {
     this.error.set(null);
     this.service.pjudLaboral(causaId, forzar).subscribe({
       next: (res) => {
-        this.datos.set(res);
+        this.datos.set(conservarDatosEnError(res, this.datos()));
         this.cargando.set(false);
         this.estadoPjud.emit({ causaId, estado: res.estado });
         if (res.estado === 'sincronizando') {
@@ -806,7 +808,7 @@ export class PjudLaboralModalComponent implements OnDestroy {
     this.pollTimer = setInterval(() => {
       this.service.pjudLaboral(causaId, false).subscribe({
         next: (res) => {
-          this.datos.set(res);
+          this.datos.set(conservarDatosEnError(res, this.datos()));
           this.estadoPjud.emit({ causaId, estado: res.estado });
           if (res.estado !== 'sincronizando') this.detenerPolling();
         },

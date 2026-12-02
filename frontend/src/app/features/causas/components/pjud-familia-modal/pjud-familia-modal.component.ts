@@ -10,6 +10,7 @@ import {
   PjudGeoreferencia,
 } from '@core/models/causa.model';
 import { CausaService } from '../../services/causa.service';
+import { conservarDatosEnError } from '@core/utils/pjud-estado';
 
 type TabFamilia =
   | 'movimiento'
@@ -603,6 +604,7 @@ export class PjudFamiliaModalComponent implements OnDestroy {
     this.detenerPolling();
     this._causa = c;
     if (c !== null) {
+      this.datos.set(null);
       this.tab.set('movimiento');
       this.verAnexos.set(false);
       this.anexosTramite.set(null);
@@ -649,7 +651,7 @@ export class PjudFamiliaModalComponent implements OnDestroy {
     this.error.set(null);
     this.service.pjudFamilia(causaId, forzar).subscribe({
       next: (res) => {
-        this.datos.set(res);
+        this.datos.set(conservarDatosEnError(res, this.datos()));
         this.cargando.set(false);
         this.estadoPjud.emit({ causaId, estado: res.estado });
         if (res.estado === 'sincronizando') {
@@ -674,7 +676,7 @@ export class PjudFamiliaModalComponent implements OnDestroy {
     this.pollTimer = setInterval(() => {
       this.service.pjudFamilia(causaId, false).subscribe({
         next: (res) => {
-          this.datos.set(res);
+          this.datos.set(conservarDatosEnError(res, this.datos()));
           this.estadoPjud.emit({ causaId, estado: res.estado });
           if (res.estado !== 'sincronizando') this.detenerPolling();
         },
