@@ -60,7 +60,13 @@ export function conservarDatosEnError<T extends { estado: string; causa?: unknow
   const salida: Record<string, unknown> = { ...previa };
   const origen = nueva as Record<string, unknown>;
   for (const campo of CAMPOS_DE_ESTADO) {
-    if (campo in origen) salida[campo] = origen[campo];
+    if (!(campo in origen)) continue;
+    // Mientras sincroniza, el avance ("Obteniendo exhortos...") solo viene en
+    // las lecturas que consultan a api-pjud; en las demás llega null. Si se
+    // pisara, el aviso de progreso aparecería y desaparecería en cada poll y
+    // movería todo lo de abajo.
+    if (sincronizando && campo === 'detalle_estado' && origen[campo] == null) continue;
+    salida[campo] = origen[campo];
   }
   return salida as T;
 }
