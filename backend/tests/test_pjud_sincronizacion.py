@@ -23,6 +23,17 @@ from app.repositories.pjud_sincronizacion_repository import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _sin_pausas_previas():
+    """Las pausas entre lecturas a api-pjud son estado de módulo: sin limpiarlas, un test
+    dejaría a otro sin leer."""
+    causas._ultima_reconciliacion.clear()
+    causas._ultima_lectura_en_proceso.clear()
+    yield
+    causas._ultima_reconciliacion.clear()
+    causas._ultima_lectura_en_proceso.clear()
+
+
 @pytest.fixture()
 def db():
     engine = create_engine(
@@ -198,13 +209,54 @@ class TestDetallePjud:
             rol="C-1-2026", tribunal="1° Juzgado", forzar=forzar, consultar=consultar,
         )
 
-    def test_sincronizando_en_bd_no_consulta_al_proveedor(self, db):
+    def test_sincronizando_en_bd_muestra_los_datos_que_ya_tiene(self, db):
+        _registrar(PjudSincronizacionRepository(db))
+        vistos = []
+
+        def consultar(servicio):
+            vistos.append(servicio.solo_lectura)
+            return {
+                "estado": "listo", "causa": {"rol": "C-1-2026"}, "historia": [{"folio": 1}],
+                "detalle_estado": "Procesando cuaderno 1 de 2", "ultimo_error": "de antes",
+                "diagnostico": "consultar_civil: 200",
+            }
+
+        r = self._llamar(db, consultar)
+        assert vistos == [True]  # lee sin encolar otro sincronizar_*
+        assert r["estado"] == "sincronizando"
+        assert r["causa"] == {"rol": "C-1-2026"} and r["historia"] == [{"folio": 1}]
+        assert r["detalle_estado"] == "Procesando cuaderno 1 de 2"  # el avance del worker
+        assert r["ultimo_error"] is None  # un fallo anterior no se muestra mientras sincroniza
+        assert "estado desde BD: sincronizando" in r["diagnostico"]
+        # No es una reconciliación: el job sigue abierto hasta que llegue el callback.
+        assert PjudSincronizacionRepository(db).por_job_id("job-1").estado == SINCRONIZANDO
+
+    def test_sincronizando_sin_datos_en_api_pjud_devuelve_solo_el_aviso(self, db):
+        _registrar(PjudSincronizacionRepository(db))
+        r = self._llamar(db, lambda s: {"estado": "sincronizando", "causa": None})
+        assert r["estado"] == "sincronizando" and not r.get("causa")
+
+    def test_sincronizando_no_lee_a_api_pjud_en_cada_poll(self, db):
+        _registrar(PjudSincronizacionRepository(db))
+        lecturas = []
+
+        def consultar(_):
+            lecturas.append(1)
+            return {"estado": "sincronizando", "causa": {"rol": "C-1-2026"}}
+
+        primera = self._llamar(db, consultar)
+        segunda = self._llamar(db, consultar)
+        assert len(lecturas) == 1
+        assert primera["causa"] == {"rol": "C-1-2026"}
+        assert not segunda.get("causa")  # el modal conserva lo que ya tenía
+
+    def test_si_la_lectura_falla_sigue_el_aviso_de_sincronizando(self, db):
         _registrar(PjudSincronizacionRepository(db))
 
-        def no_debe_llamarse(_):
-            raise AssertionError("no debía consultar")
+        def falla(_):
+            raise RuntimeError("api-pjud caído")
 
-        assert self._llamar(db, no_debe_llamarse)["estado"] == "sincronizando"
+        assert self._llamar(db, falla)["estado"] == "sincronizando"
 
     def _con_error_en_bd(self, db, monkeypatch):
         monkeypatch.setattr("app.services.pjud_service.settings.PJUD_API_EMAIL", "bot@x.cl")
@@ -352,13 +404,15 @@ class TestDetalleReconciliadoConApiPjud:
         assert r["estado"] == "sincronizando" and "estado desde BD" in r["diagnostico"]
         assert PjudSincronizacionRepository(db).por_job_id("job-1").estado == SINCRONIZANDO
 
-    def test_job_recien_encolado_no_pregunta(self, db):
+    def test_job_recien_encolado_muestra_los_datos_pero_no_se_cierra(self, db):
+        """api-pjud todavía puede mostrar la causa del sync anterior como `listo`: dentro de
+        la gracia se muestran sus datos, pero no se da el job por terminado."""
         self._job(db, hace=timedelta(seconds=10))
-
-        def no_debe_llamarse(_):
-            raise AssertionError("no debía consultar")
-
-        assert self._llamar(db, no_debe_llamarse)["estado"] == "sincronizando"
+        r = self._llamar(
+            db, lambda s: {"estado": "listo", "causa": {"estado": "Completo"}, "diagnostico": "x"}
+        )
+        assert r["estado"] == "sincronizando" and r["causa"] == {"estado": "Completo"}
+        assert PjudSincronizacionRepository(db).por_job_id("job-1").estado == SINCRONIZANDO
 
     def test_si_la_consulta_falla_mantiene_el_aviso(self, db):
         self._job(db, hace=timedelta(minutes=3))
