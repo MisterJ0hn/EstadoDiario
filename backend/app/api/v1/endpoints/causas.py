@@ -1177,25 +1177,6 @@ def _toca_reconciliar(cliente_id, materia, causa_id, fila) -> bool:
     return True
 
 
-# Mientras una causa sincroniza, la pantalla sigue mostrando lo que api-pjud ya tenía de
-# ella. Leerlo cuesta llamadas a la suscripción compartida y el modal pregunta cada 5 s, así
-# que se refresca como máximo cada tanto; entre lecturas el modal conserva lo que ya tiene.
-PAUSA_LECTURA_EN_PROCESO = 15.0
-_ultima_lectura_en_proceso: dict[tuple, float] = {}
-
-
-def _toca_leer_en_proceso(cliente_id, materia, causa_id) -> bool:
-    """¿Toca volver a leer de api-pjud los datos de una causa `sincronizando`? Si sí,
-    deja anotado que se leyó ahora. La primera consulta de una causa (abrir el modal)
-    siempre lee."""
-    clave = (cliente_id, materia, causa_id)
-    ahora = time.monotonic()
-    if ahora - _ultima_lectura_en_proceso.get(clave, -PAUSA_LECTURA_EN_PROCESO) < PAUSA_LECTURA_EN_PROCESO:
-        return False
-    _ultima_lectura_en_proceso[clave] = ahora
-    return True
-
-
 def _con_datos_en_proceso(en_proceso: dict, datos: dict) -> dict:
     """`en_proceso` (el aviso de que sincroniza) sobre los datos que api-pjud ya tenía.
     Se conserva su `detalle_estado` (el avance del worker) y se descarta `ultimo_error`:
@@ -1501,8 +1482,6 @@ def _detalle_pjud(
             # decir "sincronizando" se confirma con api-pjud, solo lectura. Si la causa ya
             # está lista se cierra el job y se entregan sus datos.
             reconcilia = _toca_reconciliar(tenant.cliente_id, materia, causa_id, sincronizacion)
-            if not reconcilia and not _toca_leer_en_proceso(tenant.cliente_id, materia, causa_id):
-                return en_proceso
             try:
                 lectura = PjudService()
                 lectura.solo_lectura = True
@@ -1510,8 +1489,6 @@ def _detalle_pjud(
             except Exception:
                 logger.exception("No se pudo leer la causa %s de api-pjud", causa_id)
                 return en_proceso
-            if reconcilia:
-                _ultima_lectura_en_proceso[(tenant.cliente_id, materia, causa_id)] = time.monotonic()
             if datos.get("estado") != "listo" or not reconcilia:
                 # Sigue sincronizando: se muestran los datos que ya tiene, con el aviso
                 # arriba. Sin `causa` no hay nada que mostrar y el modal conserva lo suyo.

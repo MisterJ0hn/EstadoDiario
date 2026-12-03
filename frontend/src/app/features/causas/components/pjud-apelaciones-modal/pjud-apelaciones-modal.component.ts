@@ -132,7 +132,7 @@ const INTERVALO_POLL_MS = 5000;
                 </div>
               }
 
-              @if ((d.estado === 'listo' || d.estado === 'error') && d.causa; as c) {
+              @if ((d.estado === 'listo' || d.estado === 'sincronizando' || d.estado === 'error') && d.causa; as c) {
 
                 <!-- ── Vista: el recurso o el expediente de primera instancia ──── -->
                 <div class="border-b border-neutral-200">
@@ -197,7 +197,7 @@ const INTERVALO_POLL_MS = 5000;
                   @if (tab() === 'movimientos') {
                     @if (d.movimientos.length === 0) {
                       <p class="text-sm text-neutral-500">
-                        {{ 'El PJUD no registra movimientos en esta causa.' }}
+                        {{ d.estado === 'sincronizando' ? 'El Poder Judicial todavía no entrega estos datos.' : 'El PJUD no registra movimientos en esta causa.' }}
                       </p>
                     } @else {
                       <div class="overflow-x-auto rounded-lg border border-neutral-200">

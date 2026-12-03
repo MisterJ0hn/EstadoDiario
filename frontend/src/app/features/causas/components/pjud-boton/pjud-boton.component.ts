@@ -168,29 +168,28 @@ export class PjudBotonComponent implements OnChanges, OnDestroy {
     this.causaIdPolling = null;
   }
 
-  /** Mismo GET que usa el modal para consultar (sin `forzar`): solo pregunta
-   *  el estado actual, no dispara un scrape nuevo. Cualquier resultado que no
-   *  sea "sincronizando" es terminal — incluido "sin_credenciales", que si no
-   *  se corta acá dejaría preguntando para siempre a quien no cargó su clave. */
+  /** Pregunta solo el ESTADO de la sincronización (`/pjud/estado`: lee la base,
+   *  no trae ni dispara nada ni consulta a api-pjud). "sincronizando" sigue
+   *  esperando; cualquier otro resultado es terminal. "sin_sincronizar" se
+   *  tolera unos ticks: justo después del clic el modal todavía no registró el
+   *  job; pasados esos ticks se corta, para no preguntar para siempre (p.ej. si
+   *  falta la clave del Poder Judicial). */
+  private sinSincronizarSeguidos = 0;
+
   private consultarEstado(causaId: number): void {
-    const consulta$: Observable<Pick<PjudMovimientosResponse, 'estado'>> =
-      this.objetivo?.materia === 'Apelaciones'
-        ? this.causaService.pjudApelaciones(causaId)
-        : this.objetivo?.materia === 'Familia'
-        ? this.causaService.pjudFamilia(causaId)
-        : this.objetivo?.materia === 'Laboral'
-        ? this.causaService.pjudLaboral(causaId)
-        : this.objetivo?.materia === 'Cobranza'
-        ? this.causaService.pjudCobranza(causaId)
-        : this.objetivo?.materia === 'Penal'
-        ? this.causaService.pjudPenal(causaId)
-        : this.causaService.pjudMovimientos(causaId);
-    consulta$.subscribe({
+    this.causaService.pjudEstado(causaId, this.objetivo?.materia === 'Apelaciones').subscribe({
       next: (res) => {
-        if (res.estado === 'sincronizando') return;
-        this.estadoLocal.set(pjudBotonEstado(res.estado));
+        if (res.estado === 'sincronizando') {
+          this.sinSincronizarSeguidos = 0;
+          return;
+        }
+        if (res.estado === 'sin_sincronizar' && ++this.sinSincronizarSeguidos < 4) return;
+        this.sinSincronizarSeguidos = 0;
+        const estado: PjudMovimientosResponse['estado'] =
+          res.estado === 'sin_sincronizar' ? 'sin_credenciales' : res.estado;
+        this.estadoLocal.set(pjudBotonEstado(estado));
         this.detenerPolling();
-        this.estadoPjud.emit({ causaId, estado: res.estado });
+        this.estadoPjud.emit({ causaId, estado });
       },
       // Error de red al consultar: no se sabe nada nuevo, se sigue intentando
       // en el próximo tick en vez de mostrar una falla que no es tal.

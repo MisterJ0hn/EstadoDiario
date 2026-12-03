@@ -156,7 +156,7 @@ const INTERVALO_POLL_MS = 5000;
                 </div>
               }
 
-              @if ((d.estado === 'listo' || d.estado === 'error') && d.causa; as c) {
+              @if ((d.estado === 'listo' || d.estado === 'sincronizando' || d.estado === 'error') && d.causa; as c) {
 
                 <!-- ── Panel de datos de la causa (gris, como el OJV) ──── -->
                 <!-- Se pinta también en 'sincronizando': el proveedor puede
@@ -344,7 +344,7 @@ const INTERVALO_POLL_MS = 5000;
                   @if (tab() === 'historia') {
                     @if (d.historia.length === 0) {
                       <p class="text-sm text-neutral-500">
-                        {{ 'El PJUD no registra trámites en este cuaderno.' }}
+                        {{ d.estado === 'sincronizando' ? 'El Poder Judicial todavía no entrega estos datos.' : 'El PJUD no registra trámites en este cuaderno.' }}
                       </p>
                     } @else {
                       <div class="overflow-x-auto rounded-lg border border-neutral-200">

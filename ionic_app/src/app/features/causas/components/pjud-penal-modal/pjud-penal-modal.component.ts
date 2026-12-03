@@ -132,7 +132,7 @@ const INTERVALO_POLL_MS = 5000;
                 </div>
               }
 
-              @if ((d.estado === 'listo' || d.estado === 'error') && d.causa; as c) {
+              @if ((d.estado === 'listo' || d.estado === 'sincronizando' || d.estado === 'error') && d.causa; as c) {
 
                 <!-- ── Panel de datos de la causa ──── -->
                 <div class="rounded-lg border border-neutral-200 bg-neutral-50">
@@ -202,7 +202,7 @@ const INTERVALO_POLL_MS = 5000;
                   @if (tab() === 'historia') {
                     @if (d.historia.length === 0) {
                       <p class="text-sm text-neutral-500">
-                        {{ 'El PJUD no registra trámites en esta causa.' }}
+                        {{ d.estado === 'sincronizando' ? 'El Poder Judicial todavía no entrega estos datos.' : 'El PJUD no registra trámites en esta causa.' }}
                       </p>
                     } @else {
                       <div class="overflow-x-auto rounded-lg border border-neutral-200">
@@ -497,6 +497,7 @@ export class PjudPenalModalComponent implements OnDestroy {
     this.detenerPolling();
     this._causa = c;
     if (c !== null) {
+      this.datos.set(null);
       this.tab.set('historia');
       this.cuadernoSel.set(null);
       this.verAnexos.set(false);

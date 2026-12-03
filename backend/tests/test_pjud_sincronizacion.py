@@ -28,10 +28,8 @@ def _sin_pausas_previas():
     """Las pausas entre lecturas a api-pjud son estado de módulo: sin limpiarlas, un test
     dejaría a otro sin leer."""
     causas._ultima_reconciliacion.clear()
-    causas._ultima_lectura_en_proceso.clear()
     yield
     causas._ultima_reconciliacion.clear()
-    causas._ultima_lectura_en_proceso.clear()
 
 
 @pytest.fixture()
@@ -235,20 +233,6 @@ class TestDetallePjud:
         _registrar(PjudSincronizacionRepository(db))
         r = self._llamar(db, lambda s: {"estado": "sincronizando", "causa": None})
         assert r["estado"] == "sincronizando" and not r.get("causa")
-
-    def test_sincronizando_no_lee_a_api_pjud_en_cada_poll(self, db):
-        _registrar(PjudSincronizacionRepository(db))
-        lecturas = []
-
-        def consultar(_):
-            lecturas.append(1)
-            return {"estado": "sincronizando", "causa": {"rol": "C-1-2026"}}
-
-        primera = self._llamar(db, consultar)
-        segunda = self._llamar(db, consultar)
-        assert len(lecturas) == 1
-        assert primera["causa"] == {"rol": "C-1-2026"}
-        assert not segunda.get("causa")  # el modal conserva lo que ya tenía
 
     def test_si_la_lectura_falla_sigue_el_aviso_de_sincronizando(self, db):
         _registrar(PjudSincronizacionRepository(db))
