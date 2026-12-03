@@ -1,5 +1,5 @@
 import { Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject, signal } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Subscription } from 'rxjs';
 
 import { Causa, CausaCorte, PjudMovimientosResponse } from '@core/models/causa.model';
 import { PjudBotonVariante, pjudBotonEstado, pjudBotonTitulo } from '@core/utils/pjud-estado';
@@ -130,11 +130,42 @@ export class PjudBotonComponent implements OnChanges, OnDestroy {
       this.iniciarPolling(causaId);
     } else {
       this.detenerPolling();
+      // El `pjud_estado` del listado puede venir desfasado (null aunque ya se
+      // sincronizó): al cargar, se confirma con `/pjud/estado`.
+      if (causaId != null && pjudBotonEstado(nuevoEstado) !== 'listo') this.verificarEstado(causaId);
     }
   }
 
   ngOnDestroy(): void {
     this.detenerPolling();
+    this.verificacion?.unsubscribe();
+  }
+
+  private verificacion: Subscription | null = null;
+  /** Causa cuyo estado ya se confirmó contra `/pjud/estado` al cargar. */
+  private causaIdVerificada: number | null = null;
+
+  /** Una sola consulta de `/pjud/estado` al mostrar la causa: si el servidor
+   *  dice `listo` (o `sincronizando`/`error`), el botón lo refleja sin esperar
+   *  a un clic. No pisa un estado que el botón ya fijó por su cuenta. */
+  private verificarEstado(causaId: number): void {
+    if (this.causaIdVerificada === causaId) return;
+    this.causaIdVerificada = causaId;
+    this.verificacion?.unsubscribe();
+    this.verificacion = this.causaService
+      .pjudEstado(causaId, this.objetivo?.materia === 'Apelaciones')
+      .subscribe({
+        next: (res) => {
+          if (this.objetivo?.id !== causaId || this.estadoLocal() !== null) return;
+          if (res.estado === 'listo' || res.estado === 'error') {
+            this.estadoLocal.set(res.estado);
+          } else if (res.estado === 'sincronizando') {
+            this.estadoLocal.set('sincronizando');
+            this.iniciarPolling(causaId);
+          }
+        },
+        error: () => {},
+      });
   }
 
   variante(): PjudBotonVariante {
