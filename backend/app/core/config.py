@@ -193,7 +193,11 @@ class Settings(BaseSettings):
     # pantalla de la causa. Es una credencial de la PLATAFORMA (una suscripción
     # de Temposoft al servicio), no del estudio: por eso vive acá y no en una
     # tabla de configuración por cliente.
-    PJUD_API_BASE_URL: str = "http://api-pjud.codifica.cl"
+    PJUD_API_BASE_URL: str = "https://api-pjud.temposoft.cl"
+    # Hosts que api-pjud usó antes (separados por coma). Los detalles ya guardados y
+    # las copias del espejo traen URLs de documentos con el host viejo: se siguen
+    # aceptando y se piden igual contra PJUD_API_BASE_URL.
+    PJUD_API_HOSTS_ANTERIORES: str = "api-pjud.codifica.cl"
     PJUD_API_EMAIL: str = ""
     PJUD_API_PASSWORD: str = ""
     # Algunos endpoints del catálogo lo piden además del bearer del login.

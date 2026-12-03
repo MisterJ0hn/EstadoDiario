@@ -12,6 +12,7 @@ import {
   PjudPenalMovimientosResponse,
 } from '@core/models/causa.model';
 import { CausaService } from '../../services/causa.service';
+import { conservarDatosEnError } from '@core/utils/pjud-estado';
 
 type TabPenal = 'historia' | 'litigantes' | 'notificaciones' | 'relaciones';
 
@@ -546,7 +547,7 @@ export class PjudPenalModalComponent implements OnDestroy {
     this.error.set(null);
     this.service.pjudPenal(causaId, forzar, cuaderno).subscribe({
       next: (res) => {
-        this.datos.set(res);
+        this.datos.set(conservarDatosEnError(res, this.datos()));
         if (res.estado === 'listo' && res.cuaderno_consultado_id != null) {
           this.cuadernoSel.set(res.cuaderno_consultado_id);
         }

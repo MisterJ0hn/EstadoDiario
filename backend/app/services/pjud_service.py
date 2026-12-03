@@ -248,11 +248,12 @@ class PjudService:
         (`http(s)://<host de api-pjud>/public/...`) por las de nuestro espejo
         (`<PUBLIC_BASE_URL>/api/v1/pjud/public/...`), para que el sistema externo
         baje los PDF de nosotros y no necesite acceso a api-pjud."""
-        host = urlsplit(settings.PJUD_API_BASE_URL).netloc
-        if not host:
+        hosts = PjudService._hosts_propios()
+        if not hosts:
             return texto
         nuestra = f"{settings.PUBLIC_BASE_URL.rstrip('/')}/api/v1/pjud/public/"
-        return re.sub(rf"https?://{re.escape(host)}/public/", nuestra, texto)
+        alternativa = "|".join(re.escape(h) for h in sorted(hosts))
+        return re.sub(rf"https?://(?:{alternativa})(?::\d+)?/public/", nuestra, texto)
 
     @staticmethod
     def _mensaje_error(respuesta) -> Optional[str]:
@@ -1718,6 +1719,14 @@ class PjudService:
 
     # ── Reenvío de un PDF al navegador ───────────────────────────
 
+    @staticmethod
+    def _hosts_propios() -> set[str]:
+        """Host actual de api-pjud y los que usó antes (ver `PJUD_API_HOSTS_ANTERIORES`)."""
+        hosts = {urlsplit(settings.PJUD_API_BASE_URL).hostname}
+        hosts.update(h.strip() for h in settings.PJUD_API_HOSTS_ANTERIORES.split(",") if h.strip())
+        hosts.discard(None)
+        return hosts
+
     def abrir_documento(self, url: str):
         """Abre en streaming un PDF de `/public/...` del proveedor para que el
         endpoint lo reenvíe al navegador.
@@ -1741,7 +1750,7 @@ class PjudService:
         pedido = urlsplit((url or "").strip())
         if (
             pedido.scheme not in ("http", "https")
-            or pedido.hostname != base.hostname
+            or pedido.hostname not in self._hosts_propios()
             or not pedido.path.startswith("/public/")
             or ".." in pedido.path
         ):

@@ -398,6 +398,36 @@ class TestAbrirDocumento:
         assert capturado["url"] == "http://api-pjud.codifica.cl/public/abc/2/f1.pdf"
         assert b"".join(resp.iter_content()) == b"pdf"
 
+    def test_documento_con_el_host_anterior_se_pide_al_host_nuevo(self, monkeypatch):
+        # Detalles ya guardados traen URLs del dominio viejo (codifica.cl): se
+        # aceptan y se piden contra PJUD_API_BASE_URL (temposoft.cl).
+        servicio = self._servicio(monkeypatch)
+        monkeypatch.setattr(servicio, "_base_url", "https://api-pjud.temposoft.cl")
+        monkeypatch.setattr(
+            "app.services.pjud_service.settings.PJUD_API_BASE_URL", "https://api-pjud.temposoft.cl"
+        )
+        monkeypatch.setattr(
+            "app.services.pjud_service.settings.PJUD_API_HOSTS_ANTERIORES", "api-pjud.codifica.cl"
+        )
+        capturado: dict = {}
+
+        class _Resp:
+            status_code = 200
+            headers: dict = {}
+
+            def close(self):
+                pass
+
+        def _fake_get(url, **kw):
+            capturado["url"] = url
+            return _Resp()
+
+        monkeypatch.setattr("app.services.pjud_service.requests.get", _fake_get)
+        servicio.abrir_documento("https://api-pjud.codifica.cl/public/abc/certificado_envio.pdf")
+        assert capturado["url"] == "https://api-pjud.temposoft.cl/public/abc/certificado_envio.pdf"
+        with pytest.raises(PjudApiError):
+            servicio.abrir_documento("https://otro-host.cl/public/abc/x.pdf")
+
     def test_reenvia_un_public_del_proveedor(self, monkeypatch):
         servicio = self._servicio(monkeypatch)
         capturado: dict = {}

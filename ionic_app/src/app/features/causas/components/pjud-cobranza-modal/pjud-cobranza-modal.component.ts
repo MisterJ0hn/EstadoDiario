@@ -13,6 +13,7 @@ import {
   PjudHistoriaAnexoItem,
 } from '@core/models/causa.model';
 import { CausaService } from '../../services/causa.service';
+import { conservarDatosEnError } from '@core/utils/pjud-estado';
 
 type TabCobranza = 'historia' | 'litigantes' | 'notificaciones' | 'diligencias' | 'liquidacion';
 
@@ -767,7 +768,7 @@ export class PjudCobranzaModalComponent implements OnDestroy {
     this.error.set(null);
     this.service.pjudCobranza(causaId, forzar, cuaderno).subscribe({
       next: (res) => {
-        this.datos.set(res);
+        this.datos.set(conservarDatosEnError(res, this.datos()));
         if (res.estado === 'listo' && res.cuaderno_consultado_id != null) {
           this.cuadernoSel.set(res.cuaderno_consultado_id);
         }
