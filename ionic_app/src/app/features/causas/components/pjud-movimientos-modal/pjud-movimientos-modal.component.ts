@@ -156,7 +156,7 @@ const INTERVALO_POLL_MS = 5000;
                 </div>
               }
 
-              @if ((d.estado === 'listo' || d.estado === 'sincronizando' || d.estado === 'error') && d.causa; as c) {
+              @if ((d.estado === 'listo' || d.estado === 'error') && d.causa; as c) {
 
                 <!-- ── Panel de datos de la causa (gris, como el OJV) ──── -->
                 <!-- Se pinta también en 'sincronizando': el proveedor puede
@@ -898,17 +898,15 @@ export class PjudMovimientosModalComponent implements OnDestroy {
   private iniciarPolling(causaId: number, cuaderno?: number): void {
     this.detenerPolling();
     this.pollTimer = setInterval(() => {
-      this.service.pjudMovimientos(causaId, false, cuaderno).subscribe({
-        next: (res) => {
-          this.datos.set(res);
-          if (res.estado === 'listo' && res.cuaderno_consultado_id != null) {
-            this.cuadernoSel.set(res.cuaderno_consultado_id);
-          }
-          this.estadoPjud.emit({ causaId, estado: res.estado });
-          if (res.estado !== 'sincronizando') this.detenerPolling();
+      this.service.pjudEstado(causaId).subscribe({
+        next: (est) => {
+          if (est.estado === 'sincronizando') return;
+          // Terminó: recién ahora se pide el detalle (una sola vez). Mientras
+          // tanto la pantalla no se toca: solo se pregunta el estado, liviano.
+          this.detenerPolling();
+          this.cargar(causaId, false, cuaderno);
         },
-        // Error de red en un tick: no se sabe nada nuevo, se sigue
-        // preguntando en el próximo intervalo.
+        // Error de red en un tick: se sigue preguntando en el próximo.
         error: () => {},
       });
     }, INTERVALO_POLL_MS);
