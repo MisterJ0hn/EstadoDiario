@@ -347,9 +347,7 @@ const INTERVALO_POLL_MS = 5000;
                   @if (tab() === 'historia') {
                     @if (d.historia.length === 0) {
                       <p class="text-sm text-neutral-500">
-                        {{ d.estado === 'sincronizando'
-                          ? 'El Poder Judicial todavía no entrega los trámites de este cuaderno.'
-                          : 'El PJUD no registra trámites en este cuaderno.' }}
+                        {{ 'El PJUD no registra trámites en este cuaderno.' }}
                       </p>
                     } @else {
                       <div class="overflow-x-auto rounded-lg border border-neutral-200">
