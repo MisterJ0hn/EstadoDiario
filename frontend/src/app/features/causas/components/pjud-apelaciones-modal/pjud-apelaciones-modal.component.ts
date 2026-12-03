@@ -132,7 +132,7 @@ const INTERVALO_POLL_MS = 5000;
                 </div>
               }
 
-              @if ((d.estado === 'listo' || d.estado === 'sincronizando' || d.estado === 'error') && d.causa; as c) {
+              @if ((d.estado === 'listo' || d.estado === 'error') && d.causa; as c) {
 
                 <!-- ── Vista: el recurso o el expediente de primera instancia ──── -->
                 <div class="border-b border-neutral-200">
@@ -641,11 +641,13 @@ export class PjudApelacionesModalComponent implements OnDestroy {
   private iniciarPolling(corteId: number): void {
     this.detenerPolling();
     this.pollTimer = setInterval(() => {
-      this.service.pjudApelaciones(corteId, false).subscribe({
-        next: (res) => {
-          this.datos.set(conservarDatosEnError(res, this.datos()));
-          this.estadoPjud.emit({ causaId: corteId, estado: res.estado });
-          if (res.estado !== 'sincronizando') this.detenerPolling();
+      this.service.pjudEstado(corteId, true).subscribe({
+        next: (est) => {
+          if (est.estado === 'sincronizando') return;
+          // Terminó: recién ahora se pide el detalle (una sola vez). Mientras
+          // tanto la pantalla no se toca: solo se pregunta el estado, liviano.
+          this.detenerPolling();
+          this.cargar(corteId, false);
         },
         // Error de red en un tick: se sigue preguntando en el próximo.
         error: () => {},

@@ -177,6 +177,19 @@ export class CausaService {
   /** Detalle EN VIVO de una causa de **Corte de Apelaciones** (`causa_corte`,
    *  no `Causa`), consultado directo al PJUD. Sin cuadernos. `forzar` pide
    *  además que el PJUD sincronice antes de responder. */
+  /** Estado liviano de la última sincronización PJUD (lee la base, no trae datos
+   *  de la causa): es lo que se sondea mientras sincroniza, para no mezclar el
+   *  aviso de avance con el detalle. `corte` = causa de Corte de Apelaciones. */
+  pjudEstado(
+    id: number,
+    corte = false,
+  ): Observable<{ estado: 'sin_sincronizar' | 'sincronizando' | 'listo' | 'error' }> {
+    const base = corte ? `${this.apiUrl}/cortes/${id}` : `${this.apiUrl}/${id}`;
+    return this.http.get<{ estado: 'sin_sincronizar' | 'sincronizando' | 'listo' | 'error' }>(
+      `${base}/pjud/estado`,
+    );
+  }
+
   pjudApelaciones(
     corteId: number,
     forzar = false,
