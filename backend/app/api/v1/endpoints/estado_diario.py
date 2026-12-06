@@ -14,7 +14,7 @@ from app.core.filtro_roles import (
     DESC_ROLES, DESC_ROLES_CORTE, DESC_ROLES_ORIGEN, parse_roles, parse_roles_corte,
     parse_roles_origen,
 )
-from app.core.deps import get_db_tenant, get_usuario_actual
+from app.core.deps import TenantContexto, get_db_tenant, get_tenant_actual, get_usuario_actual
 from app.models.usuario import Usuario
 from app.schemas.estado_diario import (
     CorteListResponse,
@@ -38,6 +38,7 @@ from app.services.import_service import ImportService
 from app.repositories.estado_diario_origen_repository import EstadoDiarioOrigenRepository
 from app.services import auditoria_service as auditoria
 from app.services import twilio_webhook_service
+from app.services.pjud_cola_service import encolar_estado_diario
 
 logger = logging.getLogger(__name__)
 
@@ -193,6 +194,8 @@ def upload_file(
     rut: str | None = Form(default=None),
     fecha: str | None = Form(default=None),
     db: Session = Depends(get_db_tenant),
+    db_maestra: Session = Depends(get_db_maestra),
+    tenant: TenantContexto = Depends(get_tenant_actual),
     current_user: Usuario = Depends(get_usuario_actual),
 ):
     os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -232,6 +235,9 @@ def upload_file(
     try:
         service = ImportService(db)
         result = service.import_file(filepath, rut_final, fecha_final, current_user.id, file.filename)
+        # Las causas del archivo quedan en la cola de sincronización con el PJUD
+        # (de a una, la procesa el worker); no demora ni puede romper la carga.
+        encolar_estado_diario(db, db_maestra, tenant.cliente_id, result.get("origen_id"))
         return {"exito": True, "rut": rut_final, "fecha": str(fecha_final), **result}
     except Exception as e:
         # Sin el traceback en el log, el mensaje que ve el usuario no basta

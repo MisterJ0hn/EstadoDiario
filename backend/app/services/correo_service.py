@@ -33,8 +33,10 @@ from app.repositories.configuracion_correo_repository import ConfiguracionCorreo
 from app.repositories.correo_log_repository import CorreoLogRepository
 from app.core.credenciales_pjud import usuario_dueno_de_rut
 from app.models.maestra.cliente import Cliente
+from app.models.estado_diario_origen import EstadoDiarioOrigen
 from app.services import deteccion_archivo, webhook_service
 from app.services.import_service import ImportService
+from app.services.pjud_cola_service import encolar_estado_diario
 
 logger = logging.getLogger(__name__)
 
@@ -444,6 +446,11 @@ class CorreoService:
             aviso = (
                 f". OJO: por el asunto o el nombre parecía {etiqueta_descartada}; "
                 f"mandó el contenido del archivo. Revise los asuntos configurados."
+            )
+
+        if detectado.tipo == EstadoDiarioOrigen.TIPO_ESTADO_DIARIO:
+            encolar_estado_diario(
+                self.db, self.db_maestra, self._cliente_id, resultado.get("origen_id")
             )
 
         resumen["importados"] += 1
