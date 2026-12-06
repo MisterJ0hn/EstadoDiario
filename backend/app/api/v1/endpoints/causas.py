@@ -1465,23 +1465,34 @@ def _detalle_pjud(
             # El callback pudo no llegar (o llegar antes de registrar el job): antes de
             # decir "sincronizando" se confirma con api-pjud, solo lectura. Si la causa ya
             # está lista se cierra el job y se entregan sus datos.
-            if not _toca_reconciliar(tenant.cliente_id, materia, causa_id, sincronizacion):
-                return en_proceso
+            #
+            # Aunque no toque reconciliar, igual se lee (solo lectura) lo que api-pjud ya
+            # alcanzó a exponer: sin eso, cambiar de cuaderno mientras sincroniza
+            # devolvía un cuerpo vacío y el popup perdía cabecera, cuadernos e historia.
+            toca = _toca_reconciliar(tenant.cliente_id, materia, causa_id, sincronizacion)
             try:
                 lectura = PjudService()
                 lectura.solo_lectura = True
                 datos = consultar(lectura)
-                if datos.get("estado") != "listo":
-                    return en_proceso
-                repo.cerrar(sincronizacion.job_id, exito=True)
+                if toca and datos.get("estado") == "listo":
+                    repo.cerrar(sincronizacion.job_id, exito=True)
+                    return {
+                        **datos,
+                        "diagnostico": f"job_id={sincronizacion.job_id} cerrado: api-pjud ya la tiene lista"
+                        f" · {datos.get('diagnostico')}",
+                    }
             except Exception:
-                logger.exception("No se pudo reconciliar la causa %s con api-pjud", causa_id)
+                logger.exception("No se pudo leer la causa %s mientras sincroniza", causa_id)
                 db_maestra.rollback()
                 return en_proceso
+            if not datos.get("causa"):
+                return en_proceso
+            # El job sigue en curso: se informa `sincronizando` junto a los datos parciales.
             return {
                 **datos,
-                "diagnostico": f"job_id={sincronizacion.job_id} cerrado: api-pjud ya la tiene lista"
-                f" · {datos.get('diagnostico')}",
+                "estado": en_proceso["estado"],
+                "mensaje": en_proceso["mensaje"],
+                "diagnostico": f"{en_proceso['diagnostico']} · {datos.get('diagnostico')}",
             }
         if sincronizacion and sincronizacion.estado == SINC_ERROR:
             error = {

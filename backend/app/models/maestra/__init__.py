@@ -20,6 +20,7 @@ from app.models.maestra import (  # noqa: F401
     configuracion_whatsapp,
     factura,
     pago,
+    pjud_cola_sync,
     pjud_llamado,
     pjud_sincronizacion,
     password_historial_admin,
