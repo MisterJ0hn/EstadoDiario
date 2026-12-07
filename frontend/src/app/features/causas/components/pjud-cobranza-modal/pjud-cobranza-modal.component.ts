@@ -246,7 +246,7 @@ const INTERVALO_POLL_MS = 5000;
                     <div>
                       <label class="pjud-k block mb-1" for="pjud-cuaderno">Historia Causa Cuaderno</label>
                       <select id="pjud-cuaderno" class="form-select !w-auto"
-                              [ngModel]="cuadernoSel()" (ngModelChange)="cambiarCuaderno($event)"
+                              [ngModel]="cuadernoActual(c.cuadernos)?.id ?? null" (ngModelChange)="cambiarCuaderno($event)"
                               [disabled]="c.cuadernos.length === 1">
                         @for (cu of c.cuadernos; track cu.id) {
                           <option [ngValue]="cu.id">{{ cu.nombre }}</option>
@@ -768,8 +768,8 @@ export class PjudCobranzaModalComponent implements OnDestroy {
     this.error.set(null);
     this.service.pjudCobranza(causaId, forzar, cuaderno).subscribe({
       next: (res) => {
-        this.datos.set(conservarDatosEnError(res, this.datos()));
-        if (res.estado === 'listo' && res.cuaderno_consultado_id != null) {
+        this.datos.set(res);
+        if (res.cuaderno_consultado_id != null) {
           this.cuadernoSel.set(res.cuaderno_consultado_id);
         }
         this.cargando.set(false);
@@ -796,13 +796,14 @@ export class PjudCobranzaModalComponent implements OnDestroy {
   private iniciarPolling(causaId: number, cuaderno?: number): void {
     this.detenerPolling();
     this.pollTimer = setInterval(() => {
-      this.service.pjudEstado(causaId).subscribe({
-        next: (est) => {
-          if (est.estado === 'sincronizando') return;
-          // Terminó: recién ahora se pide el detalle (una sola vez). Mientras
-          // tanto la pantalla no se toca: solo se pregunta el estado, liviano.
-          this.detenerPolling();
-          this.cargar(causaId, false, cuaderno);
+      this.service.pjudCobranza(causaId, false, cuaderno).subscribe({
+        next: (res) => {
+          this.datos.set(res);
+          if (res.cuaderno_consultado_id != null) {
+            this.cuadernoSel.set(res.cuaderno_consultado_id);
+          }
+          this.estadoPjud.emit({ causaId, estado: res.estado });
+          if (res.estado !== 'sincronizando') this.detenerPolling();
         },
         // Error de red en un tick: se sigue preguntando en el próximo.
         error: () => {},
