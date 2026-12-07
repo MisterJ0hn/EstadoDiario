@@ -1,3 +1,4 @@
+import { Subscription } from 'rxjs';
 import { Component, EventEmitter, Input, OnDestroy, Output, inject, signal } from '@angular/core';
 import { CommonModule, NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -864,14 +865,39 @@ export class PjudMovimientosModalComponent implements OnDestroy {
   resolviendoOrigen = signal(false);
   origenError = signal<string | null>(null);
 
-  private cargar(causaId: number, forzar: boolean, cuaderno?: number): void {
+  /** Petición en vuelo: se cancela al lanzar otra para que la respuesta
+   *  tardía del cuaderno anterior no pise la del nuevo. */
+  private peticion: Subscription | null = null;
+
+  /** Una respuesta del cuaderno recién elegido NO pasa por
+   *  `conservarDatosEnError` (que mientras sincroniza descarta todo lo nuevo y
+   *  dejaba Historia/Litigantes/etc. del cuaderno anterior). Con `causa` se
+   *  usa tal cual; sin ella se conserva la cabecera previa y se vacían las
+   *  listas, que eran del otro cuaderno. */
+  private aplicar(res: PjudMovimientosResponse, cambioCuaderno: boolean): void {
+    const previo = this.datos();
+    if (!cambioCuaderno || res.estado === 'sin_credenciales' || !previo?.causa) {
+      this.datos.set(conservarDatosEnError(res, previo));
+    } else if (res.causa) {
+      this.datos.set(res);
+    } else {
+      this.datos.set({
+        ...conservarDatosEnError(res, previo),
+        historia: [], litigantes: [], notificaciones: [],
+        escritos_resolver: [], exhortos: [], piezas_exhorto: [],
+      });
+    }
+  }
+
+  private cargar(causaId: number, forzar: boolean, cuaderno?: number, cambioCuaderno = false): void {
     this.detenerPolling();
     this.cargando.set(true);
     this.error.set(null);
-    this.service.pjudMovimientos(causaId, forzar, cuaderno).subscribe({
+    this.peticion = this.service.pjudMovimientos(causaId, forzar, cuaderno).subscribe({
       next: (res) => {
-        this.datos.set(conservarDatosEnError(res, this.datos()));
-        if (res.estado === 'listo' && res.cuaderno_consultado_id != null) {
+        this.aplicar(res, cambioCuaderno);
+        // Lo elegido por el usuario manda sobre lo que informe la respuesta.
+        if (cuaderno == null && res.estado === 'listo' && res.cuaderno_consultado_id != null) {
           this.cuadernoSel.set(res.cuaderno_consultado_id);
         }
         this.cargando.set(false);
@@ -898,13 +924,14 @@ export class PjudMovimientosModalComponent implements OnDestroy {
   private iniciarPolling(causaId: number, cuaderno?: number): void {
     this.detenerPolling();
     this.pollTimer = setInterval(() => {
-      this.service.pjudEstado(causaId).subscribe({
+      this.peticion?.unsubscribe();
+      this.peticion = this.service.pjudEstado(causaId).subscribe({
         next: (est) => {
           if (est.estado === 'sincronizando') return;
           // Terminó: recién ahora se pide el detalle (una sola vez). Mientras
           // tanto la pantalla no se toca: solo se pregunta el estado, liviano.
           this.detenerPolling();
-          this.cargar(causaId, false, cuaderno);
+          this.cargar(causaId, false, cuaderno, cuaderno != null);
         },
         // Error de red en un tick: se sigue preguntando en el próximo.
         error: () => {},
@@ -915,6 +942,8 @@ export class PjudMovimientosModalComponent implements OnDestroy {
   private detenerPolling(): void {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = null;
+    this.peticion?.unsubscribe();
+    this.peticion = null;
   }
 
   reintentar(): void {
@@ -926,7 +955,10 @@ export class PjudMovimientosModalComponent implements OnDestroy {
   }
 
   cambiarCuaderno(id: number): void {
-    if (this.causa) this.cargar(this.causa.id, false, id);
+    if (!this.causa) return;
+    // El selector refleja de inmediato lo elegido, sin esperar al PJUD.
+    this.cuadernoSel.set(id);
+    this.cargar(this.causa.id, false, id, true);
   }
 
   /** Estado Proc. y Etapa cambian por cuaderno (no son fijos de la causa):

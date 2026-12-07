@@ -1,3 +1,4 @@
+import { Subscription } from 'rxjs';
 import { Component, EventEmitter, Input, OnDestroy, Output, inject, signal } from '@angular/core';
 import { CommonModule, NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -860,16 +861,29 @@ export class PjudMovimientosModalComponent implements OnDestroy {
   resolviendoOrigen = signal(false);
   origenError = signal<string | null>(null);
 
+  /** Petición en vuelo (carga o tick de polling). Se cancela al lanzar otra:
+   *  si no, la respuesta tardía del cuaderno anterior pisaba la del nuevo. */
+  private peticion: Subscription | null = null;
+
+  /** Aplica una respuesta. Si se pidió un cuaderno concreto, la selección manda
+   *  sobre `cuaderno_consultado_id` (que viene vacío o del cuaderno anterior
+   *  mientras el PJUD sincroniza); y una respuesta sin `causa` (aviso de
+   *  "sincronizando" solo) no borra la cabecera ni los cuadernos ya cargados. */
+  private aplicar(res: PjudMovimientosResponse, cuaderno?: number): void {
+    const previo = this.datos();
+    this.datos.set(!res.causa && previo?.causa ? { ...res, causa: previo.causa } : res);
+    if (cuaderno == null && res.cuaderno_consultado_id != null) {
+      this.cuadernoSel.set(res.cuaderno_consultado_id);
+    }
+  }
+
   private cargar(causaId: number, forzar: boolean, cuaderno?: number): void {
     this.detenerPolling();
     this.cargando.set(true);
     this.error.set(null);
-    this.service.pjudMovimientos(causaId, forzar, cuaderno).subscribe({
+    this.peticion = this.service.pjudMovimientos(causaId, forzar, cuaderno).subscribe({
       next: (res) => {
-        this.datos.set(res);
-        if (res.cuaderno_consultado_id != null) {
-          this.cuadernoSel.set(res.cuaderno_consultado_id);
-        }
+        this.aplicar(res, cuaderno);
         this.cargando.set(false);
         this.estadoPjud.emit({ causaId, estado: res.estado });
         if (res.estado === 'sincronizando') {
@@ -894,12 +908,10 @@ export class PjudMovimientosModalComponent implements OnDestroy {
   private iniciarPolling(causaId: number, cuaderno?: number): void {
     this.detenerPolling();
     this.pollTimer = setInterval(() => {
-      this.service.pjudMovimientos(causaId, false, cuaderno).subscribe({
+      this.peticion?.unsubscribe();
+      this.peticion = this.service.pjudMovimientos(causaId, false, cuaderno).subscribe({
         next: (res) => {
-          this.datos.set(res);
-          if (res.cuaderno_consultado_id != null) {
-            this.cuadernoSel.set(res.cuaderno_consultado_id);
-          }
+          this.aplicar(res, cuaderno);
           this.estadoPjud.emit({ causaId, estado: res.estado });
           if (res.estado !== 'sincronizando') this.detenerPolling();
         },
@@ -912,6 +924,8 @@ export class PjudMovimientosModalComponent implements OnDestroy {
   private detenerPolling(): void {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = null;
+    this.peticion?.unsubscribe();
+    this.peticion = null;
   }
 
   reintentar(): void {
@@ -923,7 +937,10 @@ export class PjudMovimientosModalComponent implements OnDestroy {
   }
 
   cambiarCuaderno(id: number): void {
-    if (this.causa) this.cargar(this.causa.id, false, id);
+    if (!this.causa) return;
+    // El selector refleja de inmediato lo elegido, sin esperar al PJUD.
+    this.cuadernoSel.set(id);
+    this.cargar(this.causa.id, false, id);
   }
 
   /** Estado Proc. y Etapa cambian por cuaderno (no son fijos de la causa):
