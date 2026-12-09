@@ -42,6 +42,14 @@ class PjudSincronizacion(BaseMaestra):
     estado: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     mensaje_error: Mapped[Optional[str]] = mapped_column(Text)
 
+    # Reintento con la credencial de otro abogado del estudio (la causa ya no
+    # aparece en la cuenta del dueño). `intentos_ruts` son los RUT ya probados en
+    # la cadena, separados por coma; `rut_alternativo` es el de ESTE job, y solo
+    # si no era el dueño: si el job termina `listo`, ese abogado pasa a ser el
+    # asignado de la causa.
+    intentos_ruts: Mapped[Optional[str]] = mapped_column(Text)
+    rut_alternativo: Mapped[Optional[str]] = mapped_column(String(20))
+
     creado_en: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )

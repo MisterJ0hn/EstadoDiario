@@ -171,6 +171,11 @@ def credenciales_del_dueno(db: Session, causa) -> Optional[dict]:
     usuario = _duenos_por_rut(db, {rut}).get(rut)
     if usuario is None or not usuario.pjud_configurado:
         return None
+    return _credencial_de_usuario(usuario)
+
+
+def _credencial_de_usuario(usuario: Usuario) -> Optional[dict]:
+    """`{"rut", "clave", "metodo_login"}` de un usuario con la clave del OJV cargada."""
     try:
         return {
             "rut": usuario.pjud_rut,
@@ -182,6 +187,56 @@ def credenciales_del_dueno(db: Session, causa) -> Optional[dict]:
         # excepción por si trae algo.
         logger.error("No se pudo leer la clave del OJV del usuario %s", usuario.id)
         return None
+
+
+def credenciales_alternativas(
+    db: Session, causa, ya_probados: Optional[set[str]] = None
+) -> list[dict]:
+    """Otros abogados del estudio con los que se puede reintentar una causa que el
+    dueño ya no ve en el PJUD.
+
+    Cada elemento es `{"usuario_id", "rut_asignable", "credenciales"}`: `rut_asignable`
+    es el RUT (normalizado, de `UsuarioRut`) que quedaría en `Causa.rut_asignado` si el
+    reintento funciona, de modo que `credenciales_del_dueno` vuelva a resolver a ese
+    mismo usuario. Se omiten el dueño actual, los usuarios inactivos o de integración,
+    los sin clave del OJV, los sin ningún RUT y los de `ya_probados` (RUT normalizados,
+    para no repetir intento ni entrar en bucle). Orden estable por id de usuario.
+
+    Esto relaja a propósito la regla de `credenciales_del_dueno` ("ante la duda no se
+    envía credencial"): solo se usa cuando el dueño ya falló con "no encontrada", y la
+    reasignación solo se confirma si el reintento termina bien.
+    """
+    ya_probados = {limpiar_rut(r) for r in (ya_probados or set()) if r}
+    rut_dueno = limpiar_rut(getattr(causa, "rut_efectivo", None) or "")
+    dueno = _duenos_por_rut(db, {rut_dueno}).get(rut_dueno) if rut_dueno else None
+
+    usuarios = (
+        db.query(Usuario)
+        .filter(Usuario.activo.is_(True), Usuario.es_integracion.is_(False))
+        .order_by(Usuario.id)
+        .all()
+    )
+    resultado = []
+    for usuario in usuarios:
+        if (dueno is not None and usuario.id == dueno.id) or not usuario.pjud_configurado:
+            continue
+        ruts = [ur.rut_normalizado for ur in usuario.ruts if ur.rut_normalizado]
+        if not ruts or any(r in ya_probados for r in ruts):
+            continue
+        # Un RUT que calza con más de un usuario no identifica a nadie: asignarlo
+        # dejaría la causa sin credencial (ver `_duenos_por_rut`).
+        duenos = _duenos_por_rut(db, set(ruts))
+        asignable = next(
+            (r for r in ruts if duenos.get(r) is not None and duenos[r].id == usuario.id),
+            None,
+        )
+        credenciales = _credencial_de_usuario(usuario)
+        if asignable is None or credenciales is None:
+            continue
+        resultado.append(
+            {"usuario_id": usuario.id, "rut_asignable": asignable, "credenciales": credenciales}
+        )
+    return resultado
 
 
 # ── Quién pide y qué entrega ─────────────────────────────

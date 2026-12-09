@@ -101,6 +101,9 @@ COLUMNAS_NUEVAS_MAESTRA: list[tuple[str, str, str]] = [
     # DEFAULT es TRUE: los clientes que ya existen lo usan y no se les apaga.
     # Los nuevos nacen en FALSE por el default del modelo, no por éste.
     ("cliente", "pjud_habilitado", "BOOLEAN DEFAULT TRUE"),
+    # Reintento de un sync con la credencial de otro abogado (ver `PjudSincronizacion`).
+    ("pjud_sincronizacion", "intentos_ruts", "TEXT"),
+    ("pjud_sincronizacion", "rut_alternativo", "VARCHAR(20)"),
 ]
 
 COLUMNAS_NUEVAS_TENANT: list[tuple[str, str, str]] = [

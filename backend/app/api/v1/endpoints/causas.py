@@ -21,9 +21,10 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import UPLOAD_DIR, settings
-from app.core.database import get_db_maestra
+from app.core.database import get_db_maestra, sesion_tenant
 from app.core.credenciales_pjud import (
     Sellador,
+    credenciales_alternativas,
     credenciales_del_dueno,
     sellador_solicitado,
 )
@@ -74,6 +75,7 @@ from app.services.pjud_service import (
     PjudApiError,
     PjudNoEncontrado,
     PjudService,
+    es_causa_no_encontrada,
 )
 
 logger = logging.getLogger(__name__)
@@ -1398,14 +1400,109 @@ def pjud_callback(
     Éxito → la sincronización queda `listo` (el botón pasa al martillo). Error →
     queda `error` con el `mensaje_error`. Siempre 200: un job desconocido no se
     arregla reintentando."""
-    fila = PjudSincronizacionRepository(db_maestra).cerrar(
-        datos.job_id, exito=datos.exito, mensaje_error=datos.mensaje_error
-    )
+    repo = PjudSincronizacionRepository(db_maestra)
+    previo = repo.por_job_id(datos.job_id)
+    # Un aviso repetido del mismo error no debe encolar otro reintento.
+    ya_estaba_en_error = previo is not None and previo.estado == SINC_ERROR
+    fila = repo.cerrar(datos.job_id, exito=datos.exito, mensaje_error=datos.mensaje_error)
     if fila is not None and fila.causa_id is None and fila.rol is None:
         # Aún no registramos ese job: el aviso llegó antes que la respuesta del
         # `sincronizar_*`. Queda guardado y `registrar` lo completa.
         logger.info("Callback de api-pjud adelantado al registro del job: %s", datos.job_id)
+    if fila is not None:
+        try:
+            if datos.exito and fila.rut_alternativo:
+                _asignar_abogado_que_funciono(db_maestra, fila)
+            elif (
+                not datos.exito and not ya_estaba_en_error
+                and es_causa_no_encontrada(fila.mensaje_error)
+            ):
+                if not _reintentar_con_otro_abogado(db_maestra, fila) and fila.intentos_ruts:
+                    fila.mensaje_error = f"{fila.mensaje_error} {_NOTA_OTROS_ABOGADOS}"
+                    db_maestra.commit()
+        except Exception:
+            # El callback siempre responde 200: el reintento es una mejora.
+            logger.exception("Reintento con otro abogado falló (job %s)", datos.job_id)
+            db_maestra.rollback()
     return PjudCallbackResponse(exito=fila is not None)
+
+
+# Tope de abogados alternativos que se prueban por causa y por ciclo de sync: cada
+# intento inicia sesión en el OJV con una clave ajena a la del dueño, y no conviene
+# disparar bloqueos de cuenta.
+MAX_REINTENTOS_OTRO_ABOGADO = 3
+_NOTA_OTROS_ABOGADOS = "(También se probó con otros abogados del estudio sin éxito.)"
+
+
+def _reintentar_con_otro_abogado(db_maestra, fila) -> bool:
+    """La causa no apareció con la credencial del dueño: vuelve a encolar el sync con la
+    de otro abogado del estudio (ver `credenciales_alternativas`). Devuelve True si quedó
+    un job nuevo `sincronizando`; con False el error original se queda como está.
+
+    No reasigna nada acá: el job nuevo lleva `rut_alternativo` y la causa solo cambia de
+    abogado si ese job termina `listo` (ver `_asignar_abogado_que_funciono`)."""
+    materia = fila.materia
+    if materia not in _SINCRONIZAR_POR_MATERIA or fila.cliente_id is None or fila.causa_id is None:
+        return False  # Apelaciones: `CausaCorte` no tiene abogado asignado propio.
+    probados = [r for r in (fila.intentos_ruts or "").split(",") if r]
+    if len(probados) >= MAX_REINTENTOS_OTRO_ABOGADO:
+        return False
+    cliente = db_maestra.get(Cliente, fila.cliente_id)
+    if cliente is None or not cliente.pjud_habilitado:
+        return False
+    with sesion_tenant(cliente.guid) as db:
+        causa = CausaRepository(db).find_by_id(fila.causa_id)
+        if causa is None:
+            return False
+        candidatos = credenciales_alternativas(db, causa, set(probados))
+        if not candidatos:
+            return False
+        candidato = candidatos[0]
+        credenciales = candidato["credenciales"]
+        metodo = _SINCRONIZAR_POR_MATERIA[materia][0]
+        tenant = TenantContexto(
+            guid=cliente.guid, cliente_id=cliente.cliente_id, usuario_id=candidato["usuario_id"]
+        )
+        try:
+            respuesta = _encolar_sincronizacion(
+                db_maestra, tenant, db=db, causa_id=causa.id, materia=materia,
+                rol=causa.rol, tribunal=causa.tribunal,
+                consultar=lambda s: getattr(s, metodo)(
+                    causa, forzar_sincronizacion=True, credenciales_dueno=credenciales
+                ),
+            )
+        except HTTPException:
+            return False
+        if respuesta.estado != "sincronizando" or not respuesta.job_id or respuesta.ya_en_curso:
+            return False
+    PjudSincronizacionRepository(db_maestra).anotar_intento(
+        respuesta.job_id,
+        intentos=[*probados, candidato["rut_asignable"]],
+        rut_alternativo=candidato["rut_asignable"],
+    )
+    return True
+
+
+def _asignar_abogado_que_funciono(db_maestra, fila) -> None:
+    """El reintento con otro abogado terminó bien: ese abogado queda como el asignado de
+    la causa (`rut_asignado`, que `Causa.rut_efectivo` prioriza). Se limpia
+    `rut_alternativo` para que un aviso repetido no vuelva a hacerlo."""
+    rut = fila.rut_alternativo
+    cliente = db_maestra.get(Cliente, fila.cliente_id) if fila.cliente_id else None
+    if not rut or cliente is None or fila.causa_id is None:
+        return
+    with sesion_tenant(cliente.guid) as db:
+        causa = CausaRepository(db).find_by_id(fila.causa_id)
+        if causa is not None:
+            anterior = causa.rut_efectivo
+            causa.rut_asignado = rut
+            db.commit()
+            logger.info(
+                "Causa %s del cliente %s reasignada de %s a %s tras sincronizar con otro abogado",
+                causa.id, cliente.cliente_id, anterior, rut,
+            )
+    fila.rut_alternativo = None
+    db_maestra.commit()
 
 
 class _GuardiaSync:

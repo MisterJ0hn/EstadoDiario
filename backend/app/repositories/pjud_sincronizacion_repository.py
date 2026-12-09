@@ -169,6 +169,21 @@ class PjudSincronizacionRepository:
         self.db.commit()
         return fila
 
+    def anotar_intento(
+        self, job_id: str, *, intentos: list[str], rut_alternativo: Optional[str]
+    ) -> None:
+        """Deja en el job (ya registrado) a quién se probó y con qué RUT alternativo
+        corre. Nunca lanza: es contabilidad del reintento, no puede romper el sync."""
+        try:
+            fila = self.por_job_id(job_id)
+            if fila is None:
+                return
+            fila.intentos_ruts = ",".join(intentos) or None
+            fila.rut_alternativo = rut_alternativo
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+
     def _cerrar_hermanos(self, fila: PjudSincronizacion) -> None:
         """Un `listo` cierra también los demás jobs `sincronizando` de la misma causa.
 

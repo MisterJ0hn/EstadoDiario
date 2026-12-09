@@ -70,6 +70,14 @@ _MENSAJE_ERROR_SYNC = (
 )
 
 
+def es_causa_no_encontrada(mensaje: Optional[str]) -> bool:
+    """¿El error del job es "Causa X no encontrada en PJUD"? Es lo que dice el worker de
+    api-pjud cuando la cuenta con que inició sesión ya no ve la causa; el único error
+    que justifica reintentar con la credencial de otro abogado."""
+    texto = (mensaje or "").lower()
+    return "no encontrada" in texto and "pjud" in texto
+
+
 class PjudApiError(Exception):
     """Cualquier motivo por el que no se pudo traer el detalle de una causa.
 
