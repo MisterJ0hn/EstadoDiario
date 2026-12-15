@@ -1,20 +1,31 @@
 export interface ConfiguracionWhatsapp {
   activo: boolean;
-  twilio_account_sid: string | null;
-  tiene_auth_token: boolean;
-  twilio_numero_whatsapp: string | null;
-  plantilla_content_sid: string | null;
+  tiene_token: boolean;
+  meta_phone_number_id: string | null;
+  tiene_verify_token: boolean;
+  tiene_app_secret: boolean;
+  meta_version_api: string | null;
+  plantilla_nombre: string | null;
+  plantilla_idioma: string | null;
+  /** Payload de cada botón de la plantilla, en orden y separados por coma: "0,60,1440" */
+  plantilla_botones: string | null;
   validar_firma_webhook: boolean;
+  /** URL pública que se pega en el panel de Meta como "URL de devolución de llamada". */
+  url_webhook: string;
   fecha_modificacion: string;
 }
 
 export interface ConfiguracionWhatsappUpdate {
   activo: boolean;
-  twilio_account_sid: string | null;
-  /** Vacío = conservar el auth token ya guardado */
-  twilio_auth_token?: string | null;
-  twilio_numero_whatsapp: string | null;
-  plantilla_content_sid: string | null;
+  /** Los tres secretos: vacío = conservar el ya guardado */
+  meta_token?: string | null;
+  meta_verify_token?: string | null;
+  meta_app_secret?: string | null;
+  meta_phone_number_id: string | null;
+  meta_version_api: string | null;
+  plantilla_nombre: string | null;
+  plantilla_idioma: string | null;
+  plantilla_botones: string | null;
   validar_firma_webhook: boolean;
 }
 

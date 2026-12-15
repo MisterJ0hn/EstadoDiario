@@ -21,7 +21,7 @@ distinta superficie expuesta.
 | `GET/PUT /api/v1/admin/configuracion/sistema` | Política de permanencia de la bitácora, con los conteos para dimensionarla |
 | `POST /api/v1/admin/configuracion/sistema/purgar-log` | Purga inmediata de la bitácora de todos los clientes |
 | `GET/PUT /api/v1/configuracion-google` | Client ID/Secret de Google Cloud (global) |
-| `GET/PUT /api/v1/configuracion-whatsapp` | Credenciales de Twilio (global) |
+| `GET/PUT /api/v1/configuracion-whatsapp` | Credenciales de WhatsApp (Meta, global) |
 | `GET /health` | Salud del servicio |
 
 Las respuestas de operación usan el contrato de la casa: `{"exito": bool,

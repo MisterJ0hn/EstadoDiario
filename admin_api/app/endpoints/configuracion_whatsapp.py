@@ -3,12 +3,14 @@ import logging
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.core.crypto import cifrar, descifrar
+from app.core.config import settings
+from app.core.crypto import cifrar
 from app.core.database import get_db_maestra
 from app.models.maestra.usuario_admin import UsuarioAdmin
 
 from admin_api.app.deps import require_admin
 from app.repositories.configuracion_whatsapp_repository import ConfiguracionWhatsappRepository
+from app.services.whatsapp_service import ErrorMeta, MetaWhatsappClient
 from app.schemas.configuracion_whatsapp import (
     ConfiguracionWhatsappResponse,
     ConfiguracionWhatsappUpdate,
@@ -27,11 +29,16 @@ router = APIRouter(
 def _a_response(config) -> ConfiguracionWhatsappResponse:
     return ConfiguracionWhatsappResponse(
         activo=config.activo,
-        twilio_account_sid=config.twilio_account_sid,
-        tiene_auth_token=bool(config.twilio_auth_token_cifrado),
-        twilio_numero_whatsapp=config.twilio_numero_whatsapp,
-        plantilla_content_sid=config.plantilla_content_sid,
+        tiene_token=bool(config.meta_token_cifrado),
+        meta_phone_number_id=config.meta_phone_number_id,
+        tiene_verify_token=bool(config.meta_verify_token_cifrado),
+        tiene_app_secret=bool(config.meta_app_secret_cifrado),
+        meta_version_api=config.meta_version_api,
+        plantilla_nombre=config.plantilla_nombre,
+        plantilla_idioma=config.plantilla_idioma,
+        plantilla_botones=config.plantilla_botones,
         validar_firma_webhook=config.validar_firma_webhook,
+        url_webhook=f"{settings.PUBLIC_BASE_URL.rstrip('/')}/api/v1/estado-diario/request-wa",
         fecha_modificacion=config.fecha_modificacion,
     )
 
@@ -39,7 +46,7 @@ def _a_response(config) -> ConfiguracionWhatsappResponse:
 @router.get(
     "",
     response_model=ConfiguracionWhatsappResponse,
-    summary="Obtener la configuración de Twilio/WhatsApp",
+    summary="Obtener la configuración de WhatsApp (Meta)",
 )
 def obtener_configuracion(db: Session = Depends(get_db_maestra)):
     return _a_response(ConfiguracionWhatsappRepository(db).get_or_create(None))
@@ -48,7 +55,7 @@ def obtener_configuracion(db: Session = Depends(get_db_maestra)):
 @router.put(
     "",
     response_model=ConfiguracionWhatsappResponse,
-    summary="Guardar la configuración de Twilio/WhatsApp",
+    summary="Guardar la configuración de WhatsApp (Meta)",
 )
 def guardar_configuracion(
     datos: ConfiguracionWhatsappUpdate,
@@ -59,14 +66,22 @@ def guardar_configuracion(
     config = repo.get_or_create(None)
 
     config.activo = datos.activo
-    config.twilio_account_sid = datos.twilio_account_sid
-    config.twilio_numero_whatsapp = datos.twilio_numero_whatsapp
-    config.plantilla_content_sid = datos.plantilla_content_sid
+    config.meta_phone_number_id = (datos.meta_phone_number_id or "").strip() or None
+    config.meta_version_api = (datos.meta_version_api or "").strip() or "v21.0"
+    config.plantilla_nombre = (datos.plantilla_nombre or "").strip() or None
+    config.plantilla_idioma = (datos.plantilla_idioma or "").strip() or "es"
+    config.plantilla_botones = ",".join(
+        p.strip() for p in (datos.plantilla_botones or "").split(",") if p.strip()
+    ) or None
     config.validar_firma_webhook = datos.validar_firma_webhook
 
-    # Campo vacío = el admin no quiso cambiar el auth token existente
-    if datos.twilio_auth_token:
-        config.twilio_auth_token_cifrado = cifrar(datos.twilio_auth_token)
+    # Campo vacío = el admin no quiso cambiar el secreto existente
+    if datos.meta_token:
+        config.meta_token_cifrado = cifrar(datos.meta_token.strip())
+    if datos.meta_verify_token:
+        config.meta_verify_token_cifrado = cifrar(datos.meta_verify_token.strip())
+    if datos.meta_app_secret:
+        config.meta_app_secret_cifrado = cifrar(datos.meta_app_secret.strip())
 
     repo.save(config)
     logger.info("Configuración de WhatsApp actualizada por %s", admin.usuario)
@@ -76,26 +91,14 @@ def guardar_configuracion(
 @router.post(
     "/probar-conexion",
     response_model=OperacionResponse,
-    summary="Probar las credenciales de Twilio sin enviar nada",
+    summary="Probar el token de Meta leyendo el número emisor (no envía nada)",
 )
 def probar_conexion(db: Session = Depends(get_db_maestra)):
-    from twilio.base.exceptions import TwilioRestException
-    from twilio.rest import Client
-
     config = ConfiguracionWhatsappRepository(db).get_or_create(None)
-    if not config.twilio_account_sid or not config.twilio_auth_token_cifrado:
-        return OperacionResponse(exito=False, mensaje="Falta el Account SID o el Auth Token")
-
     try:
-        token = descifrar(config.twilio_auth_token_cifrado)
-        client = Client(config.twilio_account_sid, token)
-        cuenta = client.api.accounts(config.twilio_account_sid).fetch()
-        return OperacionResponse(
-            exito=True, mensaje=f"Conexión correcta. Cuenta '{cuenta.friendly_name}' ({cuenta.status})."
-        )
-    except TwilioRestException as e:
-        return OperacionResponse(exito=False, mensaje=f"Error de Twilio: {e.msg}")
-    except ValueError as e:
+        numero = MetaWhatsappClient(config).probar()
+    except ErrorMeta as e:
         return OperacionResponse(exito=False, mensaje=str(e))
     except Exception as e:
         return OperacionResponse(exito=False, mensaje=f"No se pudo conectar: {e}")
+    return OperacionResponse(exito=True, mensaje=f"Conexión correcta. Número emisor: {numero}.")

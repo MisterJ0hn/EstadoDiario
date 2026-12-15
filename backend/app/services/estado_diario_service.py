@@ -482,42 +482,45 @@ class EstadoDiarioService:
         ]
         return {"exito": True, "total": len(data), "agendas": data}
 
-    def webhook_twilio(self, datos: dict):
-        """Callback de Twilio con la respuesta de botón de un recordatorio.
+    def webhook_whatsapp(
+        self, mensaje_id: str, boton_texto: str, boton_payload: str, crudo: Optional[dict] = None
+    ):
+        """Respuesta de botón de un recordatorio de WhatsApp (Cloud API de Meta).
 
         Recibe una sesión sobre la base del cliente que YA está resuelto: la
-        autenticación del callback (firma X-Twilio-Signature) y averiguar de
-        qué cliente es pasan antes, en `twilio_webhook_service.procesar_callback`,
+        autenticación del callback (firma X-Hub-Signature-256) y averiguar de
+        qué cliente es pasan antes, en `whatsapp_webhook_service.procesar_callback`,
         porque ninguna de las dos cosas se puede hacer desde la base de un
         cliente. Acá empieza lo que sí es de este estudio.
 
-        El mensaje original se identifica por OriginalRepliedMessageSid, que
-        calza con EstadoDiarioAgenda.twilio_sid guardado al enviarlo. El botón
-        "Resuelto" marca el movimiento leído; cualquier otro botón posterga, y
-        su ButtonPayload son los minutos de postergación.
+        El mensaje original se identifica por su id (`context.id` del callback),
+        que calza con EstadoDiarioAgenda.whatsapp_mensaje_id guardado al enviarlo.
+        El botón "Resuelto" marca el movimiento leído; cualquier otro botón
+        posterga, y su payload son los minutos de postergación (el payload se fija
+        al enviar la plantilla, ver `ConfiguracionWhatsapp.plantilla_botones`).
 
-        Nunca lanza por datos que no calzan (SID desconocido, botón sin
-        payload): responde exito=true con el motivo, para que Twilio no
+        Nunca lanza por datos que no calzan (mensaje desconocido, botón sin
+        payload): responde exito=true con el motivo, para que Meta no
         reintente indefinidamente algo que no va a cambiar. Solo un fallo real
         (por ejemplo, la base caída) propaga el error y devuelve 500.
         """
-        log = self._create_log("request-tw", json.dumps(datos, ensure_ascii=False, default=str))
+        log = self._create_log(
+            "request-wa",
+            json.dumps(crudo or {"id": mensaje_id, "texto": boton_texto, "payload": boton_payload},
+                       ensure_ascii=False, default=str),
+        )
 
         try:
-            button_text = str(datos.get("ButtonText") or "").strip()
-            button_payload = str(datos.get("ButtonPayload") or "").strip()
-            twilio_sid = str(datos.get("OriginalRepliedMessageSid") or "").strip()
+            if not boton_payload.isdigit():
+                return self._responder_webhook(log, "Sin payload numérico en el botón: nada que procesar")
 
-            if not button_payload.isdigit():
-                return self._responder_webhook(log, "Sin ButtonPayload numérico: nada que procesar")
+            if not mensaje_id:
+                return self._responder_webhook(log, "Sin id del mensaje original: nada que procesar")
 
-            if not twilio_sid:
-                return self._responder_webhook(log, "Sin OriginalRepliedMessageSid: nada que procesar")
-
-            agenda = self.agenda_repo.find_by_twilio_sid(twilio_sid)
+            agenda = self.agenda_repo.find_by_mensaje_id(mensaje_id)
             if agenda is None:
                 return self._responder_webhook(
-                    log, f"No hay recordatorio con el SID {twilio_sid}"
+                    log, f"No hay recordatorio con el mensaje {mensaje_id}"
                 )
 
             ed = agenda.estado_diario
@@ -528,21 +531,21 @@ class EstadoDiarioService:
 
             log.estado_diario_id = ed.id
 
-            if button_text.lower() == "resuelto":
+            if boton_texto.lower() == "resuelto":
                 mensaje = self._webhook_resolver(agenda, ed)
             else:
-                mensaje = self._webhook_postergar(agenda, ed, int(button_payload))
+                mensaje = self._webhook_postergar(agenda, ed, int(boton_payload))
 
             return self._responder_webhook(log, mensaje)
         except Exception as e:
-            logger.exception("Fallo procesando el webhook de Twilio")
+            logger.exception("Fallo procesando el webhook de WhatsApp")
             self.db.rollback()
             self._save_log(log, False, error=str(e))
             raise
 
     def _responder_webhook(self, log: ApiLlamadoEstadoDiario, mensaje: str) -> dict:
         respuesta = {"exito": True, "mensaje": mensaje}
-        logger.info("Webhook Twilio: %s", mensaje)
+        logger.info("Webhook WhatsApp: %s", mensaje)
         self._save_log(log, True, json.dumps(respuesta, ensure_ascii=False))
         return respuesta
 
@@ -565,7 +568,7 @@ class EstadoDiarioService:
 
         # También va a la bitácora: si no, el movimiento aparecería resuelto sin
         # que nadie lo haya tocado en la aplicación. No hay IP de la persona,
-        # la petición viene de Twilio.
+        # la petición viene de Meta.
         auditoria.registrar(
             self.db, auditoria.MODULO_ESTADO_DIARIO, auditoria.ACCION_MARCAR_LEIDO,
             usuario_id=agenda.usuario_registro_id,

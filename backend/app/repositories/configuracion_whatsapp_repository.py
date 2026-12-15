@@ -6,7 +6,7 @@ from app.models.maestra.configuracion_whatsapp import ConfiguracionWhatsapp
 
 
 class ConfiguracionWhatsappRepository:
-    """Credenciales de Twilio: una fila global del sistema y, opcionalmente, una por cliente.
+    """Credenciales de WhatsApp (Meta): una fila global del sistema y, opcionalmente, una por cliente.
 
     Vive en la base PRINCIPAL, así que la sesión que recibe es la maestra.
     `cliente_id` va sin valor por defecto a propósito: quien llama tiene que

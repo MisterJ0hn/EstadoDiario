@@ -8,37 +8,40 @@ from app.core.database import BaseMaestra
 
 
 class WhatsappEnvio(BaseMaestra):
-    """A qué cliente pertenece cada mensaje de WhatsApp que salió por Twilio.
+    """A qué cliente pertenece cada mensaje de WhatsApp que salió por la Cloud API de Meta.
 
-    Existe por el webhook `/api/v1/estado-diario/request-tw`, que es público:
-    quien llama es Twilio y no trae un JWT, así que no hay de dónde sacar el
-    tenant. El recordatorio vive en `estado_diario_agenda.twilio_sid` de la base
-    de UN cliente, y sin saber cuál no se puede ni empezar a buscarlo.
+    Existe por el webhook `/api/v1/estado-diario/request-wa`, que es público:
+    quien llama es Meta y no trae un JWT, así que no hay de dónde sacar el
+    tenant. El recordatorio vive en `estado_diario_agenda.whatsapp_mensaje_id` de
+    la base de UN cliente, y sin saber cuál no se puede ni empezar a buscarlo.
+
+    Es una tabla NUEVA (`whatsapp_mensaje`) y no la antigua `whatsapp_envio`: esa
+    guardaba SIDs de Twilio en una columna NOT NULL de 64 caracteres, y un id de
+    Meta ni siquiera cabe. La antigua queda sin usar.
 
     Con un solo número de WhatsApp para todos los estudios (la fila global de
-    `configuracion_whatsapp`), el callback tampoco ayuda: `To` es el número del
-    SaaS y `From` es el teléfono del abogado. Lo único que identifica el mensaje
-    es su SID, y por eso se anota acá al enviarlo.
+    `configuracion_whatsapp`), el callback tampoco ayuda: trae el número del
+    SaaS y el teléfono del abogado. Lo único que identifica el mensaje es su id,
+    y por eso se anota acá al enviarlo.
 
     Vive en la base principal justamente porque la pregunta que responde es
     "¿en qué base está esto?": guardarla en la base del cliente sería el mismo
     problema de nuevo.
     """
 
-    __tablename__ = "whatsapp_envio"
+    __tablename__ = "whatsapp_mensaje"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
 
-    # El SID que Twilio devuelve en el callback como OriginalRepliedMessageSid.
+    # El id que Meta devuelve al enviar ("wamid...") y manda de vuelta como
+    # `context.id` cuando la persona toca un botón.
     #
-    # Indexada pero NO única, a propósito. Twilio no debería repetir un SID,
-    # pero `EstadoDiarioAgendaRepository.find_by_twilio_sid` ya contempla que
-    # pueda pasar, y acá un UNIQUE convertiría ese caso raro en algo mucho peor:
-    # las filas se insertan todas juntas y se confirman en un solo commit al
-    # final del envío, así que un choque tumbaría el índice de TODO el lote, no
-    # solo el de la fila repetida. Se resuelve leyendo la más reciente, igual
-    # que hace el repositorio del lado del cliente.
-    twilio_sid: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    # Indexada pero NO única, a propósito: las filas se insertan todas juntas y se
+    # confirman en un solo commit al final del envío, así que un UNIQUE
+    # convertiría un id repetido en la pérdida del índice de TODO el lote. Se
+    # resuelve leyendo la más reciente, igual que hace el repositorio del lado del
+    # cliente.
+    mensaje_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
 
     cliente_id: Mapped[int] = mapped_column(
         ForeignKey("cliente.cliente_id"), nullable=False, index=True

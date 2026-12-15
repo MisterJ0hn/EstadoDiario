@@ -1,4 +1,4 @@
-"""Envío programado de recordatorios por WhatsApp (Twilio).
+"""Envío programado de recordatorios por WhatsApp (Cloud API de Meta).
 
 Uso:
     python -m app.jobs.enviar_recordatorios_whatsapp           # normal

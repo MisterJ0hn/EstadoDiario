@@ -50,17 +50,16 @@ class EstadoDiarioAgendaRepository:
         query = query
         return query.order_by(EstadoDiarioAgenda.fecha_hora.asc()).all()
 
-    def find_by_twilio_sid(self, twilio_sid: str) -> Optional[EstadoDiarioAgenda]:
-        """Recordatorio cuyo WhatsApp corresponde al SID que Twilio devuelve en
-        el callback. Se toma el más reciente porque una postergación reenvía el
-        mismo detalle y podría repetirse un SID reutilizado por Twilio."""
+    def find_by_mensaje_id(self, mensaje_id: str) -> Optional[EstadoDiarioAgenda]:
+        """Recordatorio cuyo WhatsApp corresponde al id que Meta devuelve en el
+        callback (`context.id`). Se toma el más reciente por si un id se repitiera."""
         return (
             self.db.query(EstadoDiarioAgenda)
             .options(
                 joinedload(EstadoDiarioAgenda.estado_diario),
                 joinedload(EstadoDiarioAgenda.usuario_registro),
             )
-            .filter(EstadoDiarioAgenda.twilio_sid == twilio_sid)
+            .filter(EstadoDiarioAgenda.whatsapp_mensaje_id == mensaje_id)
             .order_by(EstadoDiarioAgenda.id.desc())
             .first()
         )

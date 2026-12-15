@@ -108,7 +108,7 @@ class MarcarPendienteRequest(BaseModel):
     )
     mensaje: str | None = None
     fecha_hora: str | None = None
-    # Recordatorio por WhatsApp (Twilio): opcional, requiere mensaje+fecha_hora
+    # Recordatorio por WhatsApp (Meta): opcional, requiere mensaje+fecha_hora
     # (es decir, que además se esté creando la entrada de agenda).
     notificar_whatsapp: bool = False
     whatsapp_telefono: str | None = None

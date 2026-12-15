@@ -164,19 +164,26 @@ def test_la_base_principal_no_lleva_datos_operativos():
         "pago",
         # El precio acordado con cada cliente. Va acá por lo mismo: es del
         # contrato, no de la operación.
+        # Cola global de sincronización con api-pjud, de a una causa: api-pjud no
+        # soporta muchos jobs a la vez, así que es una sola para todos los clientes.
+        "pjud_cola_sync",
+        # Log de consultas a api-pjud y jobs de sincronización (con su callback
+        # público, que tampoco trae JWT): se resuelven antes de abrir ninguna base.
+        "pjud_llamado",
+        "pjud_sincronizacion",
         "tarifa_cliente",
         "usuario",
         # Contraseñas anteriores del administrador de la plataforma. No es dato
         # operativo de ningún cliente: los de ellos van en su propia base, en
         # la tabla homónima de BaseTenant.
         "usuario_password_historial",
-        # (twilio_sid -> cliente) de cada WhatsApp enviado. Es la excepción que
-        # confirma la regla: SÍ apunta a algo operativo, pero lo que guarda es
-        # justamente EN QUÉ BASE está ese algo. El webhook de Twilio es público
+        # (id de mensaje de Meta -> cliente) de cada WhatsApp enviado. Es la excepción
+        # que confirma la regla: SÍ apunta a algo operativo, pero lo que guarda es
+        # justamente EN QUÉ BASE está ese algo. El webhook de WhatsApp es público
         # —no trae JWT— y sin esta tabla no tendría de dónde sacar el tenant;
         # guardarla en la base del cliente sería tener que saber la respuesta
-        # para poder buscarla. Ver app/services/twilio_webhook_service.py.
-        "whatsapp_envio",
+        # para poder buscarla. Ver app/services/whatsapp_webhook_service.py.
+        "whatsapp_mensaje",
     ]
 
 
@@ -247,7 +254,16 @@ def test_usuario_es_una_tabla_distinta_en_cada_base():
 # donde estuvo el error. Un test que hiciera el request necesitaría base de
 # datos y probaría además cosas que no son el punto.
 
-PUBLICO_ESTADO_DIARIO = "/api/v1/estado-diario/request-tw"
+PUBLICO_ESTADO_DIARIO = "/api/v1/estado-diario/request-wa"
+
+
+def _rutas(sufijo: str):
+    """Todas las rutas (una por método) cuyo path termina en `sufijo`."""
+    from app.main import app
+
+    rutas = [r for r in app.routes if getattr(r, "path", "").endswith(sufijo)]
+    assert rutas, f"No hay ninguna ruta terminada en {sufijo}"
+    return rutas
 
 
 def _ruta(sufijo: str):
@@ -288,8 +304,9 @@ def _llamables(ruta) -> set[str]:
     }
 
 
-def test_el_webhook_de_twilio_no_exige_sesion():
-    """`/request-tw` es público: quien llama es Twilio y no manda Authorization.
+def test_el_webhook_de_whatsapp_no_exige_sesion():
+    """`/request-wa` es público: quien llama es Meta y no manda Authorization.
+    Son dos rutas (GET de verificación y POST de callbacks) y ninguna la exige.
 
     Agregarle `get_db_tenant` o `get_usuario_actual` arrastra `HTTPBearer`, que
     con `auto_error=True` corta con 403 ANTES de entrar al handler. El efecto es
@@ -297,20 +314,22 @@ def test_el_webhook_de_twilio_no_exige_sesion():
     hacer nada y no queda registro de por qué, ya que la bitácora se escribe
     dentro del handler que nunca llegó a correr. Ya pasó una vez.
     """
-    assert _esquemas_de_seguridad(_ruta(PUBLICO_ESTADO_DIARIO)) == []
+    for ruta in _rutas(PUBLICO_ESTADO_DIARIO):
+        assert _esquemas_de_seguridad(ruta) == []
 
 
-def test_el_webhook_de_twilio_va_contra_la_base_principal():
+def test_el_webhook_de_whatsapp_va_contra_la_base_principal():
     """El tenant no puede salir de un token que no existe.
 
-    Lo resuelve `twilio_webhook_service` por el SID del mensaje, contra la tabla
-    `whatsapp_envio` de la base principal; por eso la dependencia correcta acá
+    Lo resuelve `whatsapp_webhook_service` por el id del mensaje, contra la tabla
+    `whatsapp_mensaje` de la base principal; por eso la dependencia correcta acá
     es `get_db_maestra` y no `get_db_tenant`.
     """
-    llamables = _llamables(_ruta(PUBLICO_ESTADO_DIARIO))
-    assert "get_db_maestra" in llamables
-    assert "get_db_tenant" not in llamables
-    assert "get_usuario_actual" not in llamables
+    for ruta in _rutas(PUBLICO_ESTADO_DIARIO):
+        llamables = _llamables(ruta)
+        assert "get_db_maestra" in llamables
+        assert "get_db_tenant" not in llamables
+        assert "get_usuario_actual" not in llamables
 
 
 def test_el_resto_de_estado_diario_si_exige_sesion():
@@ -331,19 +350,19 @@ def test_el_resto_de_estado_diario_si_exige_sesion():
 
 
 def test_el_indice_de_envios_de_whatsapp_vive_en_la_base_principal():
-    """`whatsapp_envio` responde "¿en qué base está este mensaje?".
+    """`whatsapp_mensaje` responde "¿en qué base está este mensaje?".
 
     Guardarla en la base de un cliente sería tener que saber la respuesta para
     poder buscarla, así que es la única tabla que apunta a algo operativo y aun
     así pertenece a la base principal.
     """
-    assert "whatsapp_envio" in BaseMaestra.metadata.tables
-    assert "whatsapp_envio" not in BaseTenant.metadata.tables
+    assert "whatsapp_mensaje" in BaseMaestra.metadata.tables
+    assert "whatsapp_mensaje" not in BaseTenant.metadata.tables
 
-    columnas = BaseMaestra.metadata.tables["whatsapp_envio"].columns
-    assert "twilio_sid" in columnas
+    columnas = BaseMaestra.metadata.tables["whatsapp_mensaje"].columns
+    assert "mensaje_id" in columnas
     assert "cliente_id" in columnas
     # No único a propósito: las filas del envío se confirman en un solo commit,
     # así que un SID repetido tumbaría el índice del lote entero y no solo el
     # suyo. Se resuelve leyendo el más reciente. Ver el modelo.
-    assert not columnas["twilio_sid"].unique
+    assert not columnas["mensaje_id"].unique

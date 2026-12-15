@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ConfiguracionWhatsappService } from '../../services/configuracion-whatsapp.service';
 import { NotificationService } from '@core/services/notification.service';
-import { ConfiguracionWhatsappUpdate } from '@core/models/configuracion-whatsapp.model';
+import { ConfiguracionWhatsapp, ConfiguracionWhatsappUpdate } from '@core/models/configuracion-whatsapp.model';
 
 @Component({
   selector: 'app-whatsapp-config',
@@ -12,10 +12,10 @@ import { ConfiguracionWhatsappUpdate } from '@core/models/configuracion-whatsapp
   template: `
     <div class="max-w-3xl mx-auto space-y-6">
       <div>
-        <h1 class="text-2xl font-bold text-neutral-800">WhatsApp (Twilio)</h1>
+        <h1 class="text-2xl font-bold text-neutral-800">WhatsApp (Meta)</h1>
         <p class="text-neutral-500 mt-1">
-          Envío de recordatorios por WhatsApp usando una plantilla ya aprobada por Meta/Twilio.
-          Convive con el webhook de Twilio existente para el botón "Resuelto".
+          Envío de recordatorios por la WhatsApp Cloud API de Meta, usando una plantilla ya aprobada.
+          El mismo webhook recibe las respuestas de los botones ("Resuelto" o postergar).
         </p>
       </div>
 
@@ -36,54 +36,111 @@ import { ConfiguracionWhatsappUpdate } from '@core/models/configuracion-whatsapp
 
             <hr class="border-neutral-200" />
 
+            <div>
+              <label class="form-label">
+                Token de acceso <span class="text-danger-600">*</span>
+                @if (tieneToken()) {
+                  <span class="text-xs font-normal text-accent-600">(hay uno guardado)</span>
+                }
+              </label>
+              <input type="password" class="form-input" [(ngModel)]="modelo.meta_token"
+                     [placeholder]="tieneToken() ? 'Dejar vacío para no cambiarlo' : 'Token permanente de usuario del sistema'"
+                     autocomplete="new-password" />
+            </div>
+
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label class="form-label">Account SID <span class="text-danger-600">*</span></label>
-                <input type="text" class="form-input" [(ngModel)]="modelo.twilio_account_sid"
-                       placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" autocomplete="off" />
+                <label class="form-label">Phone Number ID <span class="text-danger-600">*</span></label>
+                <input type="text" class="form-input" [(ngModel)]="modelo.meta_phone_number_id"
+                       placeholder="123456789012345" autocomplete="off" />
+                <p class="text-xs text-neutral-400 mt-1">
+                  El identificador del número en Meta, no el número de teléfono.
+                </p>
               </div>
               <div>
-                <label class="form-label">
-                  Auth Token
-                  @if (tieneAuthToken()) {
-                    <span class="text-xs font-normal text-accent-600">(hay uno guardado)</span>
-                  }
-                </label>
-                <input type="password" class="form-input" [(ngModel)]="modelo.twilio_auth_token"
-                       [placeholder]="tieneAuthToken() ? 'Dejar vacío para no cambiarlo' : 'Auth Token'"
-                       autocomplete="new-password" />
+                <label class="form-label">Versión de la API</label>
+                <input type="text" class="form-input" [(ngModel)]="modelo.meta_version_api"
+                       placeholder="v21.0" autocomplete="off" />
               </div>
             </div>
 
-            <div>
-              <label class="form-label">Número de WhatsApp remitente</label>
-              <input type="text" class="form-input" [(ngModel)]="modelo.twilio_numero_whatsapp"
-                     placeholder="whatsapp:+14155238886" autocomplete="off" />
+            <hr class="border-neutral-200" />
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label class="form-label">Nombre de la plantilla aprobada <span class="text-danger-600">*</span></label>
+                <input type="text" class="form-input" [(ngModel)]="modelo.plantilla_nombre"
+                       placeholder="recordatorio_estado_diario" autocomplete="off" />
+              </div>
+              <div>
+                <label class="form-label">Idioma de la plantilla</label>
+                <input type="text" class="form-input" [(ngModel)]="modelo.plantilla_idioma"
+                       placeholder="es" autocomplete="off" />
+              </div>
             </div>
+            <p class="text-xs text-neutral-400 -mt-3">
+              La plantilla lleva 3 variables en el cuerpo: <code>{{ '{{1}}' }}</code> rol,
+              <code>{{ '{{2}}' }}</code> detalle y <code>{{ '{{3}}' }}</code> id del movimiento.
+            </p>
 
             <div>
-              <label class="form-label">Content SID de la plantilla aprobada <span class="text-danger-600">*</span></label>
-              <input type="text" class="form-input" [(ngModel)]="modelo.plantilla_content_sid"
-                     placeholder="HXxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" autocomplete="off" />
+              <label class="form-label">Payload de los botones</label>
+              <input type="text" class="form-input" [(ngModel)]="modelo.plantilla_botones"
+                     placeholder="0,60,1440" autocomplete="off" />
               <p class="text-xs text-neutral-400 mt-1">
-                La plantilla debe estar aprobada en Twilio/Meta con 4 variables: causa, tribunal, fecha, id de movimiento.
+                Un número por botón de respuesta rápida, en el mismo orden que en la plantilla y separados
+                por coma. El botón que se llame «Resuelto» marca el movimiento como leído; cualquier otro
+                posterga esa cantidad de minutos (60 = una hora, 1440 = un día). Vacío si la plantilla
+                no tiene botones.
               </p>
             </div>
 
             <hr class="border-neutral-200" />
 
-            <label class="flex items-start gap-3 cursor-pointer">
-              <input type="checkbox" class="mt-1" [(ngModel)]="modelo.validar_firma_webhook" />
-              <span>
-                <span class="font-medium text-neutral-800">Validar la firma de los callbacks de Twilio</span>
-                <span class="block text-sm text-neutral-500">
-                  El webhook que recibe las respuestas de los botones es público. Con esto activo solo
-                  se aceptan los requests firmados por Twilio con el Auth Token. Desactívelo únicamente
-                  si los callbacks empiezan a rechazarse por firma inválida (revise antes que la URL
-                  configurada en Twilio sea la pública del sitio).
+            <div class="rounded-lg bg-neutral-50 border border-neutral-200 p-4 space-y-3">
+              <p class="text-sm font-medium text-neutral-800">Webhook en el panel de Meta</p>
+              <div>
+                <label class="form-label">URL de devolución de llamada</label>
+                <input type="text" class="form-input" [value]="urlWebhook()" readonly />
+              </div>
+              <div>
+                <label class="form-label">
+                  Token de verificación
+                  @if (tieneVerifyToken()) {
+                    <span class="text-xs font-normal text-accent-600">(hay uno guardado)</span>
+                  }
+                </label>
+                <input type="password" class="form-input" [(ngModel)]="modelo.meta_verify_token"
+                       [placeholder]="tieneVerifyToken() ? 'Dejar vacío para no cambiarlo' : 'El mismo texto que escribirá en Meta'"
+                       autocomplete="new-password" />
+                <p class="text-xs text-neutral-400 mt-1">
+                  Guarde este formulario ANTES de pulsar «Verificar y guardar» en Meta: Meta consulta la URL
+                  en ese momento y compara este token. Suscriba el campo <code>messages</code>.
+                </p>
+              </div>
+              <div>
+                <label class="form-label">
+                  App Secret
+                  @if (tieneAppSecret()) {
+                    <span class="text-xs font-normal text-accent-600">(hay uno guardado)</span>
+                  }
+                </label>
+                <input type="password" class="form-input" [(ngModel)]="modelo.meta_app_secret"
+                       [placeholder]="tieneAppSecret() ? 'Dejar vacío para no cambiarlo' : 'Opcional, pero recomendado'"
+                       autocomplete="new-password" />
+              </div>
+              <label class="flex items-start gap-3 cursor-pointer">
+                <input type="checkbox" class="mt-1" [(ngModel)]="modelo.validar_firma_webhook" />
+                <span>
+                  <span class="font-medium text-neutral-800">Validar la firma de los callbacks</span>
+                  <span class="block text-sm text-neutral-500">
+                    El webhook es público. Con esto activo y el App Secret guardado, solo se aceptan los
+                    requests firmados por Meta (<code>X-Hub-Signature-256</code>). Sin App Secret no se puede
+                    validar y los callbacks se aceptan sin firma.
+                  </span>
                 </span>
-              </span>
-            </label>
+              </label>
+            </div>
 
             @if (mensaje()) {
               <div [class]="mensajeEsError() ? 'alert-danger' : 'alert-info'">{{ mensaje() }}</div>
@@ -109,17 +166,24 @@ export class WhatsappConfigComponent implements OnInit {
 
   modelo: ConfiguracionWhatsappUpdate = {
     activo: false,
-    twilio_account_sid: '',
-    twilio_auth_token: '',
-    twilio_numero_whatsapp: '',
-    plantilla_content_sid: '',
+    meta_token: '',
+    meta_verify_token: '',
+    meta_app_secret: '',
+    meta_phone_number_id: '',
+    meta_version_api: 'v21.0',
+    plantilla_nombre: '',
+    plantilla_idioma: 'es',
+    plantilla_botones: '',
     validar_firma_webhook: true,
   };
 
   cargando = signal(true);
   guardando = signal(false);
   probando = signal(false);
-  tieneAuthToken = signal(false);
+  tieneToken = signal(false);
+  tieneVerifyToken = signal(false);
+  tieneAppSecret = signal(false);
+  urlWebhook = signal('');
   mensaje = signal('');
   mensajeEsError = signal(false);
 
@@ -128,15 +192,19 @@ export class WhatsappConfigComponent implements OnInit {
   ngOnInit(): void {
     this.service.get().subscribe({
       next: (config) => {
+        this.aplicar(config);
         this.modelo = {
           activo: config.activo,
-          twilio_account_sid: config.twilio_account_sid ?? '',
-          twilio_auth_token: '',
-          twilio_numero_whatsapp: config.twilio_numero_whatsapp ?? '',
-          plantilla_content_sid: config.plantilla_content_sid ?? '',
+          meta_token: '',
+          meta_verify_token: '',
+          meta_app_secret: '',
+          meta_phone_number_id: config.meta_phone_number_id ?? '',
+          meta_version_api: config.meta_version_api ?? 'v21.0',
+          plantilla_nombre: config.plantilla_nombre ?? '',
+          plantilla_idioma: config.plantilla_idioma ?? 'es',
+          plantilla_botones: config.plantilla_botones ?? '',
           validar_firma_webhook: config.validar_firma_webhook,
         };
-        this.tieneAuthToken.set(config.tiene_auth_token);
         this.cargando.set(false);
       },
       error: () => {
@@ -146,18 +214,32 @@ export class WhatsappConfigComponent implements OnInit {
     });
   }
 
+  /** Qué secretos hay guardados y la URL del webhook, que vienen del servidor. */
+  private aplicar(config: ConfiguracionWhatsapp): void {
+    this.tieneToken.set(config.tiene_token);
+    this.tieneVerifyToken.set(config.tiene_verify_token);
+    this.tieneAppSecret.set(config.tiene_app_secret);
+    this.urlWebhook.set(config.url_webhook);
+  }
+
   private payload(): ConfiguracionWhatsappUpdate {
     return {
       ...this.modelo,
-      twilio_auth_token: this.modelo.twilio_auth_token || null,
+      meta_token: this.modelo.meta_token || null,
+      meta_verify_token: this.modelo.meta_verify_token || null,
+      meta_app_secret: this.modelo.meta_app_secret || null,
     };
   }
 
   private validar(): string | null {
-    if (!this.modelo.twilio_account_sid) return 'Indique el Account SID';
-    if (!this.modelo.twilio_auth_token && !this.tieneAuthToken()) return 'Indique el Auth Token';
-    if (this.modelo.activo && !this.modelo.plantilla_content_sid) {
-      return 'Debe indicar el Content SID de la plantilla para activar el envío';
+    if (this.modelo.activo) {
+      if (!this.modelo.meta_token && !this.tieneToken()) return 'Indique el token de acceso de Meta';
+      if (!this.modelo.meta_phone_number_id) return 'Indique el Phone Number ID';
+      if (!this.modelo.plantilla_nombre) return 'Indique el nombre de la plantilla para activar el envío';
+    }
+    const botones = (this.modelo.plantilla_botones ?? '').trim();
+    if (botones && !/^\d+(\s*,\s*\d+)*$/.test(botones)) {
+      return 'Los botones van como números separados por coma, por ejemplo 0,60,1440';
     }
     return null;
   }
@@ -178,8 +260,10 @@ export class WhatsappConfigComponent implements OnInit {
       next: (config) => {
         this.guardando.set(false);
         this.ocupado.set(false);
-        this.tieneAuthToken.set(config.tiene_auth_token);
-        this.modelo.twilio_auth_token = '';
+        this.aplicar(config);
+        this.modelo.meta_token = '';
+        this.modelo.meta_verify_token = '';
+        this.modelo.meta_app_secret = '';
         this.notification.success('Configuración guardada');
       },
       error: (err) => {

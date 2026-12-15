@@ -899,7 +899,8 @@ configurar la casilla son de la plataforma.
 | POST   | /api/v1/estado-diario/{id}/pendiente        | Marcar como pendiente        |
 | GET    | /api/v1/estado-diario/{id}/agendas          | Listar agendas               |
 | POST   | /api/v1/estado-diario/{id}/agenda           | Crear entrada de agenda      |
-| POST   | /api/v1/estado-diario/request-tw            | Webhook Twilio (público)     |
+| GET    | /api/v1/estado-diario/request-wa            | Verificación webhook Meta    |
+| POST   | /api/v1/estado-diario/request-wa            | Webhook WhatsApp (público)   |
 | POST   | /api/v1/causas/pjud/callback                | Callback api-pjud (público)  |
 
 `/causas/pjud/callback` lo llama api-pjud al terminar un `sincronizar_*` (la URL
@@ -910,41 +911,67 @@ encolar en `pjud_sincronizacion` (base principal) y el callback lo cierra
 `consultar_*`. Solo se valida que el `job_id` exista; un job `sincronizando` sin
 aviso vence a los 15 minutos.
 
-### Webhook de Twilio (`/api/v1/estado-diario/request-tw`)
+### Webhook de WhatsApp (`/api/v1/estado-diario/request-wa`)
 
-Recibe las respuestas de los botones de los recordatorios de WhatsApp. En la
-consola de Twilio debe quedar configurado con la **URL pública** del sitio
-(`PUBLIC_BASE_URL` + la ruta), porque esa URL es parte de la firma.
+Recibe las respuestas de los botones de los recordatorios de WhatsApp, que salen
+por la **Cloud API de Meta**. En el panel de Meta (WhatsApp → Configuración →
+Webhook) se pega la **URL pública** del sitio (`PUBLIC_BASE_URL` + la ruta; la
+pantalla Administración → WhatsApp la muestra ya armada), el **token de
+verificación** y se suscribe el campo `messages`.
 
-- Es público (sin Bearer): quien llama es Twilio. Lo autentica la cabecera
-  `X-Twilio-Signature`, validada con el Auth Token; se puede desactivar en
-  Configuración → WhatsApp si la firma no calza.
+- `GET`: la verificación con que Meta comprueba la URL al guardarla. Devuelve
+  `hub.challenge` si `hub.verify_token` es el configurado; por eso hay que
+  guardar la configuración **antes** de verificar en Meta.
+- `POST`: los callbacks. Es público (sin Bearer): quien llama es Meta. Lo
+  autentica la cabecera `X-Hub-Signature-256` (HMAC-SHA256 del cuerpo crudo con
+  el App Secret). Sin App Secret guardado, o con la validación apagada, no se
+  valida y se deja un aviso en el log.
 - **No lleva `get_db_tenant`.** Esa dependencia arrastra `HTTPBearer()`, que
   responde 403 antes de entrar al handler cuando falta `Authorization` — y
-  Twilio nunca la manda. Puesta ahí deja el webhook mudo y sin rastro, porque
+  Meta nunca la manda. Puesta ahí deja el webhook mudo y sin rastro, porque
   la bitácora se escribe dentro del handler que no llegó a correr.
-- Ubica el recordatorio por `OriginalRepliedMessageSid` = `estado_diario_agenda.twilio_sid`.
-- Botón "Resuelto": marca el movimiento leído y finaliza el recordatorio.
-- Cualquier otro botón: posterga `ButtonPayload` minutos creando un
-  recordatorio nuevo (copia del original) y finalizando el anterior.
+- Por el mismo webhook llegan también los estados de entrega y los mensajes de
+  texto libre: se responde 200 sin hacer nada (Meta reintenta lo que contesta
+  con error). Solo cuentan las respuestas a botón (`type: button` de plantilla o
+  `interactive.button_reply`).
+- Ubica el recordatorio por `context.id` = `estado_diario_agenda.whatsapp_mensaje_id`
+  (el `wamid...` que devolvió Meta al enviar).
+- Botón "Resuelto" (se reconoce por su texto): marca el movimiento leído y
+  finaliza el recordatorio.
+- Cualquier otro botón: posterga `payload` minutos creando un recordatorio nuevo
+  (copia del original) y finalizando el anterior. En Meta el payload de un botón
+  de respuesta rápida se fija **al enviar**, no en la plantilla: sale de
+  `configuracion_whatsapp.plantilla_botones` (p. ej. `0,60,1440`, un número por
+  botón y en el orden de la plantilla).
+
+**Envío.** `POST https://graph.facebook.com/{versión}/{phone_number_id}/messages`
+con una plantilla aprobada: cuerpo con 3 variables (rol, detalle, id del
+movimiento) y un componente `quick_reply` por botón. Las variables no pueden
+traer saltos de línea ni estar vacías (se normalizan). Un error de Meta queda en
+`estado_diario_agenda.mensaje_error` y el recordatorio sigue sin enviarse.
 
 **Cómo sabe a qué base ir.** Sin JWT no hay guid, y con un solo número de
 WhatsApp para todos los estudios el callback tampoco trae nada que identifique
-al cliente (`To` es el número del SaaS, `From` el teléfono del abogado). Por eso
-al enviar cada mensaje se anota `(twilio_sid → cliente)` en la tabla
-`whatsapp_envio` de la base principal, y el webhook resuelve el tenant con esa
-consulta. Si el SID no está anotado —mensajes enviados antes de que existiera la
-tabla— recorre las bases de los clientes activos buscándolo, y anota lo que
-encuentra: cada mensaje viejo paga ese recorrido una sola vez. Lo orquesta
-`app/services/twilio_webhook_service.py`; la lógica sobre la base del estudio
-sigue en `EstadoDiarioService.webhook_twilio`.
+al cliente. Por eso al enviar cada mensaje se anota `(mensaje_id → cliente)` en
+la tabla `whatsapp_mensaje` de la base principal, y el webhook resuelve el tenant
+con esa consulta. Si el id no está anotado recorre las bases de los clientes
+activos buscándolo, y anota lo que encuentra: cada mensaje paga ese recorrido una
+sola vez. Lo orquesta `app/services/whatsapp_webhook_service.py`; la lógica sobre
+la base del estudio sigue en `EstadoDiarioService.webhook_whatsapp`.
+
+> Migración desde Twilio: `whatsapp_mensaje` es una tabla nueva (la antigua
+> `whatsapp_envio` guardaba SIDs de 64 caracteres NOT NULL y un id de Meta no
+> cabe) y `estado_diario_agenda.whatsapp_mensaje_id` es una columna nueva. Las
+> estructuras de Twilio (`twilio_sid`, `whatsapp_envio`, las columnas
+> `twilio_*` de `configuracion_whatsapp`) quedan sin usar y sin borrar. Los
+> mensajes enviados por Twilio dejaron de poder responder sus botones.
 
 El orden importa: **primero la firma, después el cliente.** Validar la firma
 solo necesita la configuración global, así que un callback falso se rechaza sin
 abrir una conexión contra la base de ningún estudio.
 
 - Las llamadas atribuidas a un cliente quedan en su `api_llamado_estado_diario`.
-  Las que no se pueden atribuir (firma inválida, SID desconocido) quedan **solo
+  Las que no se pueden atribuir (firma inválida, mensaje desconocido) quedan **solo
   en el log de la aplicación**: esa tabla vive en la base de un cliente, y ahí
   todavía no se sabe cuál.
 

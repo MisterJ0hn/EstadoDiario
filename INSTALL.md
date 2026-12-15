@@ -230,7 +230,7 @@ todos, para que no desaparezcan sin que nadie lo note.
 
 Cada abogado conecta su propio Google Calendar desde **Mi Perfil** (OAuth
 individual, sin organización de Google Workspace). El administrador
-configura las credenciales del proyecto de Google y de Twilio desde
+configura las credenciales del proyecto de Google y de WhatsApp (Meta) desde
 **Administración → Google Calendar** y **Administración → WhatsApp**; ambas
 viven en la base de datos, cifradas, igual que la contraseña de correo — no
 van en el `.env`.
@@ -256,8 +256,16 @@ llegaron a su fecha/hora de envío:
 */5 * * * * docker exec ed_backend python -m app.jobs.enviar_recordatorios_whatsapp >> /var/log/estado_diario_whatsapp.log 2>&1
 ```
 
-Requiere una cuenta Twilio con WhatsApp Business aprobado y una plantilla de
-mensaje ya aprobada (Content SID), pegados en **Administración → WhatsApp**.
+Requiere una app de Meta con WhatsApp Business (Cloud API), un token de acceso
+permanente, el Phone Number ID y una plantilla ya aprobada, pegados en
+**Administración → WhatsApp**. La plantilla lleva 3 variables en el cuerpo
+(`{{1}}` rol, `{{2}}` detalle, `{{3}}` id del movimiento) y, si se quieren
+respuestas, botones de respuesta rápida: uno llamado «Resuelto» y los demás para
+postergar. En esa misma pantalla se indica el payload (minutos) de cada botón.
+
+Para recibir las respuestas, en el panel de Meta (WhatsApp → Configuración →
+Webhook) se registra la URL que muestra esa pantalla y el token de verificación,
+y se suscribe el campo `messages`. Guarde la configuración antes de verificar.
 
 ## reCAPTCHA (opcional)
 

@@ -104,6 +104,16 @@ COLUMNAS_NUEVAS_MAESTRA: list[tuple[str, str, str]] = [
     # Reintento de un sync con la credencial de otro abogado (ver `PjudSincronizacion`).
     ("pjud_sincronizacion", "intentos_ruts", "TEXT"),
     ("pjud_sincronizacion", "rut_alternativo", "VARCHAR(20)"),
+    # WhatsApp pasó de Twilio a la Cloud API de Meta. Las columnas de Twilio
+    # quedan en la tabla sin usar (son nulables).
+    ("configuracion_whatsapp", "meta_token_cifrado", "TEXT"),
+    ("configuracion_whatsapp", "meta_phone_number_id", "VARCHAR(40)"),
+    ("configuracion_whatsapp", "meta_verify_token_cifrado", "TEXT"),
+    ("configuracion_whatsapp", "meta_app_secret_cifrado", "TEXT"),
+    ("configuracion_whatsapp", "meta_version_api", "VARCHAR(10) DEFAULT 'v21.0'"),
+    ("configuracion_whatsapp", "plantilla_nombre", "VARCHAR(100)"),
+    ("configuracion_whatsapp", "plantilla_idioma", "VARCHAR(10) DEFAULT 'es'"),
+    ("configuracion_whatsapp", "plantilla_botones", "VARCHAR(100)"),
 ]
 
 COLUMNAS_NUEVAS_TENANT: list[tuple[str, str, str]] = [
@@ -162,6 +172,8 @@ COLUMNAS_NUEVAS_TENANT: list[tuple[str, str, str]] = [
     # Usuario propio del cliente de una integración, sin cuenta en `usuario`.
     ("estado_diario", "usuario_pendiente_externo", "VARCHAR(100)"),
     ("estado_diario_agenda", "usuario_registro_externo", "VARCHAR(100)"),
+    # Id del mensaje de WhatsApp en Meta (reemplaza a `twilio_sid`, que queda sin usar).
+    ("estado_diario_agenda", "whatsapp_mensaje_id", "VARCHAR(255)"),
 ]
 
 # Lo que se ELIMINA. Al revés que agregar, esto no es opcional: `usuario.rol`
@@ -198,11 +210,13 @@ INDICES_NUEVOS_MAESTRA: list[tuple[str, ...]] = [
     ("ix_factura_estado", "factura", "estado"),
 ]
 INDICES_NUEVOS_TENANT: list[tuple[str, ...]] = [
-    # El webhook público de Twilio busca el recordatorio por este SID, y cuando
-    # no está anotado en `whatsapp_envio` repite la consulta en la base de cada
+    # (Legado de Twilio.) El webhook público buscaba el recordatorio por este SID, y cuando
+    # no estaba anotado en `whatsapp_envio` repite la consulta en la base de cada
     # cliente. La tabla ya existe en producción, así que create_all() no crea
     # este índice aunque el modelo lo declare.
     ("ix_estado_diario_agenda_twilio_sid", "estado_diario_agenda", "twilio_sid"),
+    # Lo mismo para el id de Meta: el webhook busca el recordatorio por él.
+    ("ix_estado_diario_agenda_whatsapp_mensaje_id", "estado_diario_agenda", "whatsapp_mensaje_id"),
     # Se ordena y se filtra por esta columna en el listado de la cartera.
     ("ix_causa_ultima_actividad", "causa", "ultima_actividad"),
     ("ix_causa_corte_origen_rol", "causa_corte", "origen_rol"),

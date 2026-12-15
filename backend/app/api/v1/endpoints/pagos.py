@@ -7,7 +7,7 @@
 - `POST /pagos/webpay/retorno` es **público**. No puede no serlo: lo llama el
   navegador del usuario volviendo desde el formulario de Transbank, y esa
   navegación no lleva el `Authorization` que pone el interceptor de la app. Es
-  el mismo caso del webhook de Twilio que ya existe en `estado_diario`.
+  el mismo caso del webhook de WhatsApp que ya existe en `estado_diario`.
 
   Que sea público no lo hace inseguro: no acepta ningún identificador de
   factura ni de cliente. Lo único que recibe es el token que emitió Transbank,

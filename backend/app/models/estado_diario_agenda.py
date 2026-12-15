@@ -39,19 +39,23 @@ class EstadoDiarioAgenda(BaseTenant):
         ForeignKey("usuario.id"), index=True
     )
 
-    # ── WhatsApp (Twilio) ──
+    # ── WhatsApp (Meta) ──
     notificar_whatsapp: Mapped[bool] = mapped_column(Boolean, default=False)
     whatsapp_telefono: Mapped[Optional[str]] = mapped_column(String(30))
     fecha_hora_whatsapp: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
-    # enviado/fecha_envio/mensaje_error/twilio_sid (abajo) ya cubren el
-    # estado del envío; no se duplican con campos "whatsapp_*".
+    # enviado/fecha_envio/mensaje_error ya cubren el estado del envío; no se
+    # duplican con campos "whatsapp_*" (salvo el id del mensaje, abajo).
     enviado: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     fecha_envio: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     mensaje_error: Mapped[Optional[str]] = mapped_column(Text)
-    # Indexada porque el webhook de Twilio busca por acá, y cuando el SID no
-    # está anotado en `whatsapp_envio` la consulta se repite en la base de cada
-    # cliente hasta dar con él (ver `twilio_webhook_service`).
+    # LEGADO: SID de Twilio. Ya no se escribe ni se lee; se deja la columna porque
+    # quitarla no aporta nada y los mensajes viejos conservan su rastro.
     twilio_sid: Mapped[Optional[str]] = mapped_column(String(64), index=True)
+    # Id del mensaje en Meta ("wamid..."): el webhook lo recibe como `context.id` de
+    # la respuesta del botón y por él ubica el recordatorio (si no está anotado en
+    # `whatsapp_mensaje`, se busca en la base de cada cliente: ver
+    # `whatsapp_webhook_service`). 255 porque Meta no fija un largo máximo.
+    whatsapp_mensaje_id: Mapped[Optional[str]] = mapped_column(String(255), index=True)
 
     # ── Google Calendar ──
     google_event_id: Mapped[Optional[str]] = mapped_column(String(255))

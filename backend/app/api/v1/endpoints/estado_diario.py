@@ -5,6 +5,7 @@ import uuid
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query, Request, UploadFile, File, Form
+from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import UPLOAD_DIR, settings
@@ -37,7 +38,7 @@ from app.services.estado_diario_service import EstadoDiarioService
 from app.services.import_service import ImportService
 from app.repositories.estado_diario_origen_repository import EstadoDiarioOrigenRepository
 from app.services import auditoria_service as auditoria
-from app.services import twilio_webhook_service
+from app.services import whatsapp_webhook_service
 from app.services.pjud_cola_service import encolar_estado_diario
 
 logger = logging.getLogger(__name__)
@@ -589,57 +590,12 @@ def finalizar_agenda(
     )
 
 
-# ── Webhook Twilio ────────────────────────────────────────
+# ── Webhook de WhatsApp (Meta) ────────────────────────────
 
-async def _leer_datos_webhook(request: Request) -> dict:
-    """Twilio postea application/x-www-form-urlencoded, pero se aceptan
-    además JSON y query string para poder probar el endpoint a mano (el
-    Symfony original leía las tres fuentes en el mismo orden)."""
-    try:
-        formulario = await request.form()
-        if formulario:
-            return {clave: str(valor) for clave, valor in formulario.multi_items()}
-    except Exception:
-        logger.warning("No se pudo leer el body como formulario", exc_info=True)
-
-    try:
-        cuerpo = await request.json()
-        if isinstance(cuerpo, dict) and cuerpo:
-            return cuerpo
-    except Exception:
-        pass  # Body vacío o no-JSON: se cae a los query params.
-
-    return dict(request.query_params)
-
-
-def _urls_candidatas(request: Request) -> list[str]:
-    """URLs contra las que se prueba la firma de Twilio.
-
-    Twilio firma la URL exacta que tiene configurada en su consola. El backend
-    corre detrás del proxy del frontend, así que ve otra cosa (http y un host
-    interno): se prueba primero la URL pública (PUBLIC_BASE_URL, el mismo
-    ajuste que usa el OAuth de Google), luego lo que reporta el proxy y por
-    último la que ve el propio backend.
-    """
-    ruta = request.url.path
-    if request.url.query:
-        ruta = f"{ruta}?{request.url.query}"
-
-    candidatas = [f"{settings.PUBLIC_BASE_URL.rstrip('/')}{ruta}"]
-
-    proto = request.headers.get("x-forwarded-proto")
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host")
-    if proto and host:
-        candidatas.append(f"{proto}://{host}{ruta}")
-
-    candidatas.append(str(request.url))
-    return list(dict.fromkeys(candidatas))  # sin repetidos, conservando el orden
-
-
-# OJO CON LAS DEPENDENCIAS DE ESTE ENDPOINT: va contra la base PRINCIPAL y no
-# lleva `get_db_tenant` ni `get_usuario_actual`. No es un descuido.
+# OJO CON LAS DEPENDENCIAS DE ESTOS ENDPOINTS: van contra la base PRINCIPAL y no
+# llevan `get_db_tenant` ni `get_usuario_actual`. No es un descuido.
 #
-# Quien llama es Twilio, que no manda `Authorization`. `get_db_tenant` arrastra
+# Quien llama es Meta, que no manda `Authorization`. `get_db_tenant` arrastra
 # `get_tenant_actual` → `HTTPBearer()`, que con `auto_error=True` corta con 403
 # "Not authenticated" ANTES de entrar al cuerpo de la función. Puesta acá, esa
 # dependencia deja el webhook mudo: los botones del WhatsApp dejan de hacer
@@ -647,30 +603,49 @@ def _urls_candidatas(request: Request) -> list[str]:
 # escribe dentro del handler que nunca corre. Ya pasó una vez.
 #
 # El tenant no puede salir de un token que no existe: lo resuelve
-# `twilio_webhook_service` por el SID del mensaje. Mismo caso que el retorno de
+# `whatsapp_webhook_service` por el id del mensaje. Mismo caso que el retorno de
 # Webpay en `pagos.py`, que tampoco puede exigir sesión.
 
 
-@router.post(
-    "/request-tw",
-    response_model=WebhookResponse,
-    summary="Webhook Twilio (sin autenticación, valida X-Twilio-Signature)",
+@router.get(
+    "/request-wa",
+    response_class=PlainTextResponse,
+    summary="Verificación del webhook de WhatsApp (la usa Meta al suscribir la URL)",
 )
-async def webhook_twilio(
+def verificar_webhook_whatsapp(
+    hub_mode: str | None = Query(default=None, alias="hub.mode"),
+    hub_verify_token: str | None = Query(default=None, alias="hub.verify_token"),
+    hub_challenge: str | None = Query(default=None, alias="hub.challenge"),
+    db_maestra: Session = Depends(get_db_maestra),
+):
+    """Meta hace un GET con `hub.challenge` al guardar la URL del webhook en su
+    panel, y exige recibirlo de vuelta como texto plano si `hub.verify_token`
+    es el que se configuró en Administración → WhatsApp."""
+    return whatsapp_webhook_service.verificar_suscripcion(
+        db_maestra, hub_mode, hub_verify_token, hub_challenge
+    )
+
+
+@router.post(
+    "/request-wa",
+    response_model=WebhookResponse,
+    summary="Webhook de WhatsApp (sin autenticación, valida X-Hub-Signature-256)",
+)
+async def webhook_whatsapp(
     request: Request,
     db_maestra: Session = Depends(get_db_maestra),
 ):
-    """Endpoint público para recibir callbacks de Twilio.
+    """Endpoint público para recibir los callbacks de Meta.
 
-    No lleva Bearer token porque quien llama es Twilio; lo que autentica el
-    request es la firma X-Twilio-Signature (se puede desactivar desde la
-    configuración de WhatsApp, ver ConfiguracionWhatsapp.validar_firma_webhook).
-    Con la firma activa solo pasan los POST form-urlencoded reales de Twilio.
+    No lleva Bearer token porque quien llama es Meta; lo que autentica el
+    request es la firma X-Hub-Signature-256 sobre el cuerpo exacto (se valida
+    con el App Secret de la configuración de WhatsApp, ver
+    ConfiguracionWhatsapp.validar_firma_webhook). Por eso se lee el cuerpo
+    crudo: reserializar el JSON cambiaría los bytes y rompería la firma.
     """
-    datos = await _leer_datos_webhook(request)
-    return twilio_webhook_service.procesar_callback(
+    cuerpo = await request.body()
+    return whatsapp_webhook_service.procesar_callback(
         db_maestra,
-        datos,
-        firma=request.headers.get("X-Twilio-Signature"),
-        urls=_urls_candidatas(request),
+        cuerpo,
+        firma=request.headers.get("X-Hub-Signature-256"),
     )

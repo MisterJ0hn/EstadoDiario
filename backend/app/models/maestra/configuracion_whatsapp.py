@@ -8,7 +8,7 @@ from app.core.database import BaseMaestra
 
 
 class ConfiguracionWhatsapp(BaseMaestra):
-    """Credenciales de Twilio para el envío de recordatorios por WhatsApp.
+    """Credenciales de la WhatsApp Cloud API de Meta para los recordatorios.
     Vive en la base principal: una fila global del sistema y, si hace falta,
     una por cliente (ver `cliente_id`)."""
 
@@ -18,7 +18,7 @@ class ConfiguracionWhatsapp(BaseMaestra):
 
     # Configuración POR CLIENTE. NULL = fila global del sistema, que es la que
     # se usa cuando el cliente no tiene la suya: las credenciales del proveedor
-    # (Twilio, la cuenta SMTP de salida, el proyecto de Google Cloud) suelen
+    # (Meta, la cuenta SMTP de salida, el proyecto de Google Cloud) suelen
     # ser del SaaS y no del estudio, pero un cliente grande puede querer las
     # propias. OJO: en PostgreSQL el UNIQUE no agrupa los NULL, así que no
     # impide dos filas globales; el repositorio toma la de menor id.
@@ -27,18 +27,33 @@ class ConfiguracionWhatsapp(BaseMaestra):
     )
 
     activo: Mapped[bool] = mapped_column(Boolean, default=False)
-    twilio_account_sid: Mapped[Optional[str]] = mapped_column(String(64))
-    twilio_auth_token_cifrado: Mapped[Optional[str]] = mapped_column(Text)
-    # Formato Twilio: "whatsapp:+14155238886"
-    twilio_numero_whatsapp: Mapped[Optional[str]] = mapped_column(String(40))
-    # Content SID de la plantilla de WhatsApp ya aprobada (requerida por
-    # Twilio para mensajes que inicia la empresa, no el usuario).
-    plantilla_content_sid: Mapped[Optional[str]] = mapped_column(String(64))
 
-    # Rechazar los callbacks de /request-tw cuya cabecera X-Twilio-Signature
-    # no calce. Viene activo: el webhook es público y sin esto cualquiera que
-    # conozca la URL puede marcar movimientos como resueltos. Se apaga solo si
-    # la firma no valida por la URL pública (ver PUBLIC_BASE_URL).
+    # ── WhatsApp Cloud API de Meta ──
+    # Token de acceso (de usuario del sistema, permanente). Cifrado.
+    meta_token_cifrado: Mapped[Optional[str]] = mapped_column(Text)
+    # Id del número emisor en Meta (NO es el número de teléfono).
+    meta_phone_number_id: Mapped[Optional[str]] = mapped_column(String(40))
+    # Texto que se define en el panel de Meta al suscribir el webhook; Meta lo
+    # devuelve en el GET de verificación. Cifrado como el resto de los secretos.
+    meta_verify_token_cifrado: Mapped[Optional[str]] = mapped_column(Text)
+    # App Secret de la app de Meta: con él se valida X-Hub-Signature-256 de cada
+    # callback. Opcional (ver `validar_firma_webhook`). Cifrado.
+    meta_app_secret_cifrado: Mapped[Optional[str]] = mapped_column(Text)
+    meta_version_api: Mapped[Optional[str]] = mapped_column(String(10), default="v21.0")
+
+    # Plantilla aprobada en Meta (requerida para mensajes que inicia la empresa).
+    # Se envía por nombre e idioma, con 3 variables: rol, detalle e id del movimiento.
+    plantilla_nombre: Mapped[Optional[str]] = mapped_column(String(100))
+    plantilla_idioma: Mapped[Optional[str]] = mapped_column(String(10), default="es")
+    # Payload de cada botón de respuesta rápida de la plantilla, en orden y separados
+    # por coma: Meta los fija al ENVIAR, no en la plantilla. El botón "Resuelto" se
+    # reconoce por su texto; cualquier otro posterga esa cantidad de minutos
+    # (p. ej. "0,60,1440"). Vacío = la plantilla no tiene botones.
+    plantilla_botones: Mapped[Optional[str]] = mapped_column(String(100))
+
+    # Validar la cabecera X-Hub-Signature-256 de los callbacks. El webhook es
+    # público y sin esto cualquiera que conozca la URL y un id de mensaje puede
+    # marcar movimientos como resueltos. Solo tiene efecto si hay App Secret.
     validar_firma_webhook: Mapped[bool] = mapped_column(Boolean, default=True)
 
     fecha_modificacion: Mapped[datetime] = mapped_column(
