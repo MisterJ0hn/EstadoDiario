@@ -1,5 +1,6 @@
 """Cola global de sincronizaciones con api-pjud. Ver `PjudColaSync`."""
 
+from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
 from sqlalchemy import func
@@ -50,3 +51,73 @@ class PjudColaRepository:
         """Cuántas filas hay por estado."""
         filas = self.db.query(PjudColaSync.estado, func.count()).group_by(PjudColaSync.estado).all()
         return {estado: n for estado, n in filas}
+
+    # ── Lado del worker ──────────────────────────────────────────────────
+
+    def tomar_siguiente(self) -> Optional[PjudColaSync]:
+        """Toma la próxima fila `pendiente` y la deja `en_curso`, o None si no hay.
+
+        Primero las que nunca se intentaron y después los reintentos (`intentos`
+        ascendente, luego antigüedad): un reintento no pasa delante de lo nuevo, así
+        una causa que falla no vuelve a golpear a api-pjud de inmediato.
+
+        En Postgres `SKIP LOCKED` evita que dos procesos tomen la misma fila; que
+        corra uno solo a la vez lo asegura el candado del job."""
+        consulta = (
+            self.db.query(PjudColaSync)
+            .filter(PjudColaSync.estado == PjudColaSync.PENDIENTE)
+            .order_by(PjudColaSync.intentos, PjudColaSync.id)
+        )
+        if self.db.get_bind().dialect.name == "postgresql":
+            consulta = consulta.with_for_update(skip_locked=True)
+        fila = consulta.first()
+        if fila is None:
+            self.db.rollback()
+            return None
+        fila.estado = PjudColaSync.EN_CURSO
+        fila.intentos += 1
+        fila.iniciado_en = datetime.now(timezone.utc)
+        fila.terminado_en = None
+        fila.mensaje_error = None
+        fila.job_id = None
+        self.db.commit()
+        return fila
+
+    def anotar_job(self, fila: PjudColaSync, job_id: str) -> None:
+        fila.job_id = job_id
+        self.db.commit()
+
+    def terminar(
+        self, fila: PjudColaSync, estado: str, mensaje: Optional[str] = None
+    ) -> None:
+        """Cierra la fila en `listo`, `error` u `omitida`, con el motivo si lo hay."""
+        fila.estado = estado
+        fila.mensaje_error = (mensaje or "").strip()[:2000] or None
+        fila.terminado_en = datetime.now(timezone.utc)
+        self.db.commit()
+
+    def reintentar(self, fila: PjudColaSync, mensaje: str) -> None:
+        """Devuelve la fila a `pendiente` para otro intento (conserva el motivo)."""
+        fila.estado = PjudColaSync.PENDIENTE
+        fila.mensaje_error = (mensaje or "").strip()[:2000] or None
+        self.db.commit()
+
+    def recuperar_colgadas(self, *, mas_viejas_que: timedelta, max_intentos: int) -> int:
+        """Filas `en_curso` que quedaron así porque el proceso murió a la mitad.
+        Vuelven a `pendiente`; si ya agotaron los intentos pasan a `error`."""
+        limite = datetime.now(timezone.utc) - mas_viejas_que
+        colgadas = (
+            self.db.query(PjudColaSync)
+            .filter(PjudColaSync.estado == PjudColaSync.EN_CURSO, PjudColaSync.iniciado_en < limite)
+            .all()
+        )
+        for fila in colgadas:
+            if fila.intentos >= max_intentos:
+                fila.estado = PjudColaSync.ERROR
+                fila.terminado_en = datetime.now(timezone.utc)
+                fila.mensaje_error = "El proceso se interrumpió y se agotaron los intentos"
+            else:
+                fila.estado = PjudColaSync.PENDIENTE
+                fila.mensaje_error = "El proceso se interrumpió; se reintenta"
+        self.db.commit()
+        return len(colgadas)

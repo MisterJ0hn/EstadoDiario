@@ -9,6 +9,7 @@ Sin filtro de visibilidad: dentro de un estudio todos ven todo.
 """
 
 import math
+import re
 from typing import Optional
 
 from sqlalchemy import func, or_
@@ -33,9 +34,39 @@ def _claves_corte(modelo):
     )
 
 
+# `Civil-2786-2026` (o `2786-2026`, sin libro): lo que trae `numero_ingreso`.
+_NUMERO_INGRESO = re.compile(r"^\s*(?:([A-Za-z]+)\s*-\s*)?0*(\d+)\s*-\s*(\d{4})\s*$")
+
+
 class CausaCorteRepository:
     def __init__(self, db: Session):
         self.db = db
+
+    def find_apelaciones_por_ingreso(
+        self, numero_ingreso: str, corte: Optional[str]
+    ) -> Optional[CausaCorte]:
+        """La causa de Corte de Apelaciones de la cartera VIGENTE que calza con el
+        `numero_ingreso` del estado diario (`Civil-2786-2026`) y su corte. `None` si
+        el número no se entiende, no hay cartera o no calza ninguna.
+
+        Es lo que usa la cola PJUD, que no guarda ids porque la cartera se reemplaza
+        con cada archivo."""
+        m = _NUMERO_INGRESO.match(numero_ingreso or "")
+        origenes = origenes_cartera_ids(self.db)
+        if not m or not origenes:
+            return None
+        libro, rol, era = m.groups()
+        condicion = condicion_roles_corte(CausaCorte, [(libro, rol, era, (corte or "").strip() or None)])
+        return (
+            self.db.query(CausaCorte)
+            .filter(
+                CausaCorte.tipo == CausaCorte.TIPO_APELACIONES,
+                CausaCorte.estado_diario_origen_id.in_(origenes),
+                condicion,
+            )
+            .order_by(CausaCorte.estado_diario_origen_id.desc(), CausaCorte.id)
+            .first()
+        )
 
     def _origen_de_la_cartera(
         self, fecha_desde: Optional[str], fecha_hasta: Optional[str]
