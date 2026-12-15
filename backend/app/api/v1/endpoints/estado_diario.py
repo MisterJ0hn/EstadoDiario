@@ -456,6 +456,31 @@ def listar_cortes(
     )
 
 
+# OJO CON EL ORDEN: esta ruta tiene que declararse ANTES de `GET /{estado_diario_id}`.
+# FastAPI prueba las rutas en el orden en que están declaradas, y esa captura
+# cualquier path de un segmento: si va después, el GET de verificación de Meta cae
+# ahí y responde 403 "Not authenticated" sin llegar nunca a este handler (Meta
+# muestra "No se pudo validar la URL de devolución de llamada"). El POST de abajo
+# no tiene el problema porque `/{estado_diario_id}` es solo GET.
+@router.get(
+    "/request-wa",
+    response_class=PlainTextResponse,
+    summary="Verificación del webhook de WhatsApp (la usa Meta al suscribir la URL)",
+)
+def verificar_webhook_whatsapp(
+    hub_mode: str | None = Query(default=None, alias="hub.mode"),
+    hub_verify_token: str | None = Query(default=None, alias="hub.verify_token"),
+    hub_challenge: str | None = Query(default=None, alias="hub.challenge"),
+    db_maestra: Session = Depends(get_db_maestra),
+):
+    """Meta hace un GET con `hub.challenge` al guardar la URL del webhook en su
+    panel, y exige recibirlo de vuelta como texto plano si `hub.verify_token`
+    es el que se configuró en Administración → WhatsApp."""
+    return whatsapp_webhook_service.verificar_suscripcion(
+        db_maestra, hub_mode, hub_verify_token, hub_challenge
+    )
+
+
 @router.get(
     "/{estado_diario_id}",
     summary="Detalle de un movimiento",
@@ -605,25 +630,6 @@ def finalizar_agenda(
 # El tenant no puede salir de un token que no existe: lo resuelve
 # `whatsapp_webhook_service` por el id del mensaje. Mismo caso que el retorno de
 # Webpay en `pagos.py`, que tampoco puede exigir sesión.
-
-
-@router.get(
-    "/request-wa",
-    response_class=PlainTextResponse,
-    summary="Verificación del webhook de WhatsApp (la usa Meta al suscribir la URL)",
-)
-def verificar_webhook_whatsapp(
-    hub_mode: str | None = Query(default=None, alias="hub.mode"),
-    hub_verify_token: str | None = Query(default=None, alias="hub.verify_token"),
-    hub_challenge: str | None = Query(default=None, alias="hub.challenge"),
-    db_maestra: Session = Depends(get_db_maestra),
-):
-    """Meta hace un GET con `hub.challenge` al guardar la URL del webhook en su
-    panel, y exige recibirlo de vuelta como texto plano si `hub.verify_token`
-    es el que se configuró en Administración → WhatsApp."""
-    return whatsapp_webhook_service.verificar_suscripcion(
-        db_maestra, hub_mode, hub_verify_token, hub_challenge
-    )
 
 
 @router.post(

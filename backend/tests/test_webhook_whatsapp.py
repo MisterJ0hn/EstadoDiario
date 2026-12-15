@@ -522,3 +522,40 @@ def test_una_base_caida_no_corta_la_busqueda_en_los_demas():
         guid = whatsapp_webhook_service._buscar_recorriendo_clientes(db_maestra, WAMID)
 
     assert guid == "guid-bueno"
+
+
+# ── La ruta real: el GET de verificación tiene que llegar a su handler ──
+
+
+def test_el_get_de_verificacion_no_lo_captura_la_ruta_con_parametro():
+    """Regresión: `GET /{estado_diario_id}` exige sesión y captura cualquier path de
+    un segmento. Si `/request-wa` se declara después, Meta recibe 403 "Not
+    authenticated" y muestra "No se pudo validar la URL de devolución de llamada".
+    Por eso se prueba con una petición real y no mirando las dependencias."""
+    from fastapi.testclient import TestClient
+
+    from app.core.database import get_db_maestra
+    from app.main import app
+
+    app.dependency_overrides[get_db_maestra] = lambda: MagicMock()
+    try:
+        repo = MagicMock()
+        repo.return_value.get_or_create.return_value = _config()
+        with patch.object(whatsapp_service, "ConfiguracionWhatsappRepository", repo):
+            cliente = TestClient(app)
+            ruta = "/api/v1/estado-diario/request-wa"
+            ok = cliente.get(ruta, params={
+                "hub.mode": "subscribe", "hub.verify_token": "mi-verify-token",
+                "hub.challenge": "1158201444",
+            })
+            mal = cliente.get(ruta, params={
+                "hub.mode": "subscribe", "hub.verify_token": "otro", "hub.challenge": "1",
+            })
+    finally:
+        app.dependency_overrides.pop(get_db_maestra, None)
+
+    assert ok.status_code == 200
+    assert ok.text == "1158201444"  # texto plano, tal cual: sin comillas de JSON
+    assert ok.headers["content-type"].startswith("text/plain")
+    assert mal.status_code == 403
+    assert "Not authenticated" not in mal.text
