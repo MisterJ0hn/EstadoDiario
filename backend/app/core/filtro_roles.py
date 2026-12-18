@@ -120,19 +120,32 @@ def condicion_roles(col_rol, col_tribunal, roles: list[RolFiltro] | None):
     con OR."""
     if not roles:
         return None
-    sin_tribunal = [r.upper() for r, t in roles if t is None]
+    sin_tribunal = sorted({r.upper() for r, t in roles if t is None})
+    con_tribunal = sorted(
+        {(r.upper(), norm_tribunal(t)) for r, t in roles if t is not None}
+    )
     condiciones = []
     if sin_tribunal:
         condiciones.append(_norm(col_rol).in_(sin_tribunal))
-    for rol, tribunal in roles:
-        if tribunal is not None:
+    if len(con_tribunal) <= _UMBRAL_CLAVES:
+        for rol, tribunal in con_tribunal:
             condiciones.append(
-                and_(
-                    _norm(col_rol) == rol.upper(),
-                    norm_tribunal_sql(col_tribunal) == norm_tribunal(tribunal),
-                )
+                and_(_norm(col_rol) == rol, norm_tribunal_sql(col_tribunal) == tribunal)
             )
+    elif con_tribunal:
+        # Con una cartera grande (miles de pares) un OR de igualdades vuelve a
+        # evaluar las funciones de normalización una vez por término y por fila,
+        # y la consulta pasa de los 30 s. Con una clave `rol|tribunal` se
+        # normaliza una sola vez por fila y se compara contra la lista. El rol no
+        # puede traer `|` (es el separador de la entrada), así que la clave no es
+        # ambigua.
+        clave = _norm(col_rol) + "|" + norm_tribunal_sql(col_tribunal)
+        condiciones.append(clave.in_([f"{r}|{t}" for r, t in con_tribunal]))
     return or_(*condiciones)
+
+
+# Hasta este número de pares `rol|tribunal` el OR simple es igual de rápido.
+_UMBRAL_CLAVES = 20
 
 
 def filtrar_por_roles(query, col_rol, col_tribunal, roles: list[RolFiltro] | None):

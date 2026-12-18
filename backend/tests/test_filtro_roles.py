@@ -182,3 +182,35 @@ def test_roles_de_corte_por_post_aceptan_lista_y_tope_mayor():
     assert len(parse_roles_corte(muchos, MAX_ROLES_POST)) == MAX_ROLES + 1
     with pytest.raises(HTTPException):
         parse_roles_corte(muchos)
+
+
+def test_cartera_grande_filtra_igual_que_el_or_clasico():
+    """Con miles de pares `rol|tribunal` se usa una clave en vez de un OR enorme
+    (que tardaba más de 30 s en producción); el resultado tiene que ser el mismo."""
+    from sqlalchemy import Column, Integer, String, create_engine
+    from sqlalchemy.orm import Session, declarative_base
+
+    from app.core.filtro_roles import filtrar_por_roles
+
+    Base = declarative_base()
+
+    class C(Base):
+        __tablename__ = "c"
+        id = Column(Integer, primary_key=True)
+        rol = Column(String)
+        tribunal = Column(String)
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as s:
+        s.add_all(
+            C(rol=f"C-{i}-2020", tribunal=f"{i % 50 + 1}º Juzgado Civil")
+            for i in range(3000)
+        )
+        s.commit()
+        pedidos = [f"c-{i}-2020|{i % 50 + 1}° juzgado civil" for i in range(0, 3000, 2)]
+        pedidos.append("C-1-2020|Otro tribunal")  # existe el rol, no en ese tribunal
+        pedidos.append("C-3-2020")  # sin tribunal: en cualquiera
+        roles = parse_roles(pedidos, MAX_ROLES_POST)
+        ids = {c.id - 1 for c in filtrar_por_roles(s.query(C), C.rol, C.tribunal, roles)}
+    assert ids == set(range(0, 3000, 2)) | {3}
