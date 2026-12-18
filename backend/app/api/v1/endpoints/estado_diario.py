@@ -485,6 +485,51 @@ def listar_cortes(
     de materia: no traen rol único, ni tribunal, ni estado de la causa. Se
     acotan con el mismo permiso por jurisdicción que el resto del sistema.
     """
+    return _listar_cortes(
+        tipo, busqueda, corte, fecha_desde, fecha_hasta,
+        parse_roles_corte(roles), parse_roles_origen(roles_origen),
+        page, limit, db,
+    )
+
+
+class BuscarCortesRequest(BaseModel):
+    """Los filtros de `GET /estado-diario/cortes`, en el body: con una cartera
+    grande `roles` no cabe en la URL (414)."""
+    tipo: str | None = Field(None, description="suprema | apelaciones")
+    busqueda: str | None = None
+    corte: str | None = None
+    fecha_desde: str | None = None
+    fecha_hasta: str | None = None
+    roles: list[str] | str | None = Field(
+        None, description=f"{DESC_ROLES_CORTE} Acepta lista. Máximo {MAX_ROLES_POST}."
+    )
+    roles_origen: list[str] | str | None = Field(None, description=DESC_ROLES_ORIGEN)
+    page: int | None = Field(None, ge=1)
+    limit: int | None = Field(None, ge=1, le=500)
+
+
+@router.post(
+    "/cortes/buscar",
+    response_model=CorteListResponse,
+    summary="Causas de Corte (filtros en el body)",
+)
+def buscar_cortes(
+    body: BuscarCortesRequest,
+    db: Session = Depends(get_db_tenant),
+    current_user: Usuario = Depends(get_usuario_actual),
+):
+    return _listar_cortes(
+        body.tipo, body.busqueda, body.corte, body.fecha_desde, body.fecha_hasta,
+        parse_roles_corte(body.roles, MAX_ROLES_POST),
+        parse_roles_origen(body.roles_origen, MAX_ROLES_POST),
+        body.page, body.limit, db,
+    )
+
+
+def _listar_cortes(
+    tipo, busqueda, corte, fecha_desde, fecha_hasta, roles, roles_origen,
+    page, limit, db,
+):
     repo = EstadoDiarioCorteRepository(db)
 
     items, total, pagina, total_pages = repo.find_filtered(
@@ -493,8 +538,8 @@ def listar_cortes(
         corte=corte,
         fecha_desde=fecha_desde,
         fecha_hasta=fecha_hasta,
-        roles=parse_roles_corte(roles),
-        roles_origen=parse_roles_origen(roles_origen),
+        roles=roles,
+        roles_origen=roles_origen,
         page=page,
         limit=limit,
     )
@@ -525,8 +570,8 @@ def listar_cortes(
             corte=corte,
             fecha_desde=fecha_desde,
             fecha_hasta=fecha_hasta,
-            roles=parse_roles_corte(roles),
-            roles_origen=parse_roles_origen(roles_origen),
+            roles=roles,
+            roles_origen=roles_origen,
         ),
     )
 

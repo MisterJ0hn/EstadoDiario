@@ -170,3 +170,15 @@ def test_post_acepta_lista_y_un_tope_mayor():
     assert len(parse_roles(muchos, MAX_ROLES_POST)) == MAX_ROLES + 1
     with pytest.raises(HTTPException):
         parse_roles(muchos)  # por GET el tope sigue siendo MAX_ROLES
+
+
+def test_roles_de_corte_por_post_aceptan_lista_y_tope_mayor():
+    from app.core.filtro_roles import parse_roles_corte, parse_roles_origen
+    assert parse_roles_corte(["1620-2026|C.A. de Santiago", "55-2025"]) == [
+        (None, "1620", "2026", "C.A. de Santiago"), (None, "55", "2025", None),
+    ]
+    assert parse_roles_origen(["C - 711 - 2026|Trib A"]) == [("C-711-2026", "Trib A")]
+    muchos = [f"{i}-2026" for i in range(1, MAX_ROLES + 2)]
+    assert len(parse_roles_corte(muchos, MAX_ROLES_POST)) == MAX_ROLES + 1
+    with pytest.raises(HTTPException):
+        parse_roles_corte(muchos)

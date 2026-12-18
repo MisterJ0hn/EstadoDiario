@@ -97,10 +97,10 @@ CONSULTAS_PJUD_POR_POST = re.compile(r"^/api/v1/pjud/consultar(_movimientos)?_[a
 # Pedir un sync al proveedor sí es una escritura: exige `permite_escritura` y se audita.
 SINCRONIZAR_PJUD = re.compile(r"^/api/v1/pjud/sincronizar_[a-z]+$")
 
-# Los listados de estado diario con los filtros en el body (una cartera grande de
+# Los listados de estado diario y causas con los filtros en el body (una cartera grande de
 # `roles` no cabe en la URL: 414). Son lecturas aunque el método sea POST.
-BUSQUEDAS_ESTADO_DIARIO_POR_POST = re.compile(
-    r"^/api/v1/estado-diario/(no-leidos|leidos|pendientes)/buscar$"
+BUSQUEDAS_POR_POST = re.compile(
+    r"^/api/v1/(estado-diario/(no-leidos|leidos|pendientes|cortes)|causas(/cortes|/resumen)?)/buscar$"
 )
 
 METODOS_DE_LECTURA = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -108,11 +108,11 @@ METODOS_DE_LECTURA = frozenset({"GET", "HEAD", "OPTIONS"})
 
 def es_lectura(metodo: str, path: str) -> bool:
     """Lectura de verdad (GET...) o consulta que se recibe por POST con cuerpo
-    (espejo de api-pjud, búsquedas de estado diario)."""
+    (espejo de api-pjud, búsquedas con filtros en el body)."""
     return metodo.upper() in METODOS_DE_LECTURA or (
         metodo.upper() == "POST" and bool(
             CONSULTAS_PJUD_POR_POST.match(path)
-            or BUSQUEDAS_ESTADO_DIARIO_POR_POST.match(path)
+            or BUSQUEDAS_POR_POST.match(path)
         )
     )
 

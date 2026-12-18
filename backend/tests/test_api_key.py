@@ -786,4 +786,7 @@ def test_busqueda_por_post_de_estado_diario_es_lectura():
     from app.core.api_key import es_lectura
     for tab in ("no-leidos", "leidos", "pendientes"):
         assert es_lectura("POST", f"/api/v1/estado-diario/{tab}/buscar")
+    for ruta in ("estado-diario/cortes", "causas", "causas/cortes", "causas/resumen"):
+        assert es_lectura("POST", f"/api/v1/{ruta}/buscar")
     assert not es_lectura("POST", "/api/v1/estado-diario/12/leido")
+    assert not es_lectura("POST", "/api/v1/causas")

@@ -18,6 +18,7 @@ from urllib.parse import unquote, urlsplit
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import UPLOAD_DIR, settings
@@ -28,7 +29,10 @@ from app.core.credenciales_pjud import (
     credenciales_del_dueno,
     sellador_solicitado,
 )
-from app.core.filtro_roles import DESC_ROLES, DESC_ROLES_CORTE, DESC_ROLES_ORIGEN, parse_roles, parse_roles_corte, parse_roles_origen
+from app.core.filtro_roles import (
+    DESC_ROLES, DESC_ROLES_CORTE, DESC_ROLES_ORIGEN, MAX_ROLES_POST, parse_roles,
+    parse_roles_corte, parse_roles_origen,
+)
 from app.core.deps import TenantContexto, get_db_tenant, get_tenant_actual, get_usuario_actual
 from app.models.causa_corte import CausaCorte
 from app.models.maestra.cliente import Cliente
@@ -245,11 +249,57 @@ def listar_cortes(
     db_maestra: Session = Depends(get_db_maestra),
     current_user: Usuario = Depends(get_usuario_actual),
 ):
+    return _listar_cortes(
+        tipo, busqueda, corte, fecha_desde, fecha_hasta, vigencia,
+        parse_roles_corte(roles), parse_roles_origen(roles_origen),
+        page, limit, db, tenant, db_maestra,
+    )
+
+
+class BuscarCortesRequest(BaseModel):
+    """Los filtros de `GET /causas/cortes`, en el body: con una cartera grande
+    `roles` no cabe en la URL (414)."""
+    tipo: str | None = Field(None, description="suprema o apelaciones")
+    busqueda: str | None = None
+    corte: str | None = None
+    fecha_desde: str | None = None
+    fecha_hasta: str | None = None
+    vigencia: str | None = VIGENTES
+    roles: list[str] | str | None = Field(None, description=f"{DESC_ROLES_CORTE} Acepta lista. Máximo {MAX_ROLES_POST}.")
+    roles_origen: list[str] | str | None = Field(None, description=DESC_ROLES_ORIGEN)
+    page: int = Field(1, ge=1)
+    limit: int = Field(50, ge=1, le=200)
+
+
+@router.post(
+    "/cortes/buscar",
+    response_model=CausaCorteListResponse,
+    summary="Causas de Corte (filtros en el body)",
+)
+def buscar_cortes(
+    body: BuscarCortesRequest,
+    db: Session = Depends(get_db_tenant),
+    tenant: TenantContexto = Depends(get_tenant_actual),
+    db_maestra: Session = Depends(get_db_maestra),
+    current_user: Usuario = Depends(get_usuario_actual),
+):
+    return _listar_cortes(
+        body.tipo, body.busqueda, body.corte, body.fecha_desde, body.fecha_hasta,
+        body.vigencia, parse_roles_corte(body.roles, MAX_ROLES_POST),
+        parse_roles_origen(body.roles_origen, MAX_ROLES_POST),
+        body.page, body.limit, db, tenant, db_maestra,
+    )
+
+
+def _listar_cortes(
+    tipo, busqueda, corte, fecha_desde, fecha_hasta, vigencia,
+    roles, roles_origen, page, limit, db, tenant, db_maestra,
+):
     repo = CausaCorteRepository(db)
     items, total, pagina, total_pages = repo.find_filtered(
         tipo=tipo, busqueda=busqueda, corte=corte,
         fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
-        vigencia=_vigencia(vigencia), roles=parse_roles_corte(roles), roles_origen=parse_roles_origen(roles_origen),
+        vigencia=_vigencia(vigencia), roles=roles, roles_origen=roles_origen,
         page=page, limit=limit,
     )
     estados_pjud = {}
@@ -298,8 +348,8 @@ def listar_cortes(
         conteo_por_tipo=repo.contar_por_tipo_filtrado(
             busqueda=busqueda, corte=corte,
             fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
-            vigencia=_vigencia(vigencia), roles=parse_roles_corte(roles),
-            roles_origen=parse_roles_origen(roles_origen),
+            vigencia=_vigencia(vigencia), roles=roles,
+            roles_origen=roles_origen,
         ),
     )
 
@@ -326,11 +376,41 @@ def resumen(
 ):
     """Alimenta las pestañas del listado. Respeta los filtros activos menos el
     de materia, que es justamente lo que las pestañas dejan elegir."""
+    return _resumen(estado_causa, tribunal, busqueda, origen_id, vigencia, parse_roles(roles), db)
+
+
+class BuscarResumenRequest(BaseModel):
+    """Los filtros de `GET /causas/resumen`, en el body."""
+    estado_causa: str | None = None
+    tribunal: str | None = None
+    busqueda: str | None = None
+    origen_id: int | None = None
+    vigencia: str | None = VIGENTES
+    roles: list[str] | str | None = Field(None, description=f"{DESC_ROLES} Acepta lista. Máximo {MAX_ROLES_POST}.")
+
+
+@router.post(
+    "/resumen/buscar",
+    response_model=CausaResumenResponse,
+    summary="Conteos por materia (filtros en el body)",
+)
+def buscar_resumen(
+    body: BuscarResumenRequest,
+    db: Session = Depends(get_db_tenant),
+    current_user: Usuario = Depends(get_usuario_actual),
+):
+    return _resumen(
+        body.estado_causa, body.tribunal, body.busqueda, body.origen_id,
+        body.vigencia, parse_roles(body.roles, MAX_ROLES_POST), db,
+    )
+
+
+def _resumen(estado_causa, tribunal, busqueda, origen_id, vigencia, roles, db):
     repo = CausaRepository(db)
     conteos = repo.contar_por_materia(
         estado_causa=estado_causa, tribunal=tribunal,
         busqueda=busqueda, origen_id=origen_id, vigencia=_vigencia(vigencia),
-        roles=parse_roles(roles),
+        roles=roles,
     )
     return CausaResumenResponse(
         total=sum(t for _, t in conteos),
@@ -379,6 +459,59 @@ def listar(
     """Sin `origen_id`, devuelve **solo el último archivo de causas**: el
     reporte trae la cartera completa cada vez, y sumar todos los que se
     cargaron mostraría la misma causa tantas veces como se haya importado."""
+    return _listar(
+        materia, estado_causa, tribunal, busqueda, origen_id, vigencia,
+        sin_actividad_meses, con_audiencia_dias, orden, parse_roles(roles),
+        page, limit, db, db_maestra, tenant, sellador,
+    )
+
+
+class BuscarCausasRequest(BaseModel):
+    """Los filtros de `GET /causas`, en el body: con una cartera grande `roles`
+    no cabe en la URL (414). `incluir_credenciales` sigue siendo query param."""
+    materia: str | None = Field(
+        None, description=f"Nombre exacto, '{SIN_MATERIA}' para causas sin materia, o vacío para todas"
+    )
+    estado_causa: str | None = None
+    tribunal: str | None = None
+    busqueda: str | None = Field(None, description="Carátula, rol o RUC")
+    origen_id: int | None = None
+    vigencia: str | None = VIGENTES
+    sin_actividad_meses: int | None = Field(None, ge=1, le=120)
+    con_audiencia_dias: int | None = Field(None, ge=0, le=365)
+    orden: str | None = Field(None, description="actividad | audiencia")
+    roles: list[str] | str | None = Field(None, description=f"{DESC_ROLES} Acepta lista. Máximo {MAX_ROLES_POST}.")
+    page: int = Field(1, ge=1)
+    limit: int = Field(20, ge=1, le=200)
+
+
+@router.post(
+    "/buscar",
+    response_model=CausaListResponse,
+    summary="Listar la cartera de causas (filtros en el body)",
+)
+def buscar_causas(
+    body: BuscarCausasRequest,
+    db: Session = Depends(get_db_tenant),
+    db_maestra: Session = Depends(get_db_maestra),
+    tenant: TenantContexto = Depends(get_tenant_actual),
+    current_user: Usuario = Depends(get_usuario_actual),
+    sellador: Sellador | None = Depends(sellador_solicitado),
+):
+    return _listar(
+        body.materia, body.estado_causa, body.tribunal, body.busqueda,
+        body.origen_id, body.vigencia, body.sin_actividad_meses,
+        body.con_audiencia_dias, body.orden,
+        parse_roles(body.roles, MAX_ROLES_POST),
+        body.page, body.limit, db, db_maestra, tenant, sellador,
+    )
+
+
+def _listar(
+    materia, estado_causa, tribunal, busqueda, origen_id, vigencia,
+    sin_actividad_meses, con_audiencia_dias, orden, roles,
+    page, limit, db, db_maestra, tenant, sellador,
+):
     items, total, pagina, total_pages = CausaRepository(db).find_filtered(
         materia=materia, estado_causa=estado_causa, tribunal=tribunal,
         busqueda=busqueda, origen_id=origen_id, vigencia=_vigencia(vigencia),
@@ -388,7 +521,7 @@ def listar(
             if con_audiencia_dias is not None
             else None
         ),
-        orden=orden, roles=parse_roles(roles),
+        orden=orden, roles=roles,
         page=page, limit=limit,
     )
     causas_resp = [CausaResponse.from_model(c) for c in items]

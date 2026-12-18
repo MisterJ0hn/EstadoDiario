@@ -169,10 +169,15 @@ DESC_ROLES_ORIGEN = (
 )
 
 
-def parse_roles_corte(valor: str | None) -> list[RolCorteFiltro] | None:
-    """`"1-2020|C.A. de Temuco"` → `[(None, "1", "2020", "C.A. de Temuco")]`."""
+def parse_roles_corte(
+    valor: str | list[str] | None, max_roles: int = MAX_ROLES
+) -> list[RolCorteFiltro] | None:
+    """`"1-2020|C.A. de Temuco"` → `[(None, "1", "2020", "C.A. de Temuco")]`.
+    Acepta también una lista de entradas (body de los POST `/buscar`)."""
     if not valor:
         return None
+    if isinstance(valor, list):
+        valor = ",".join(valor)
     filtros: list[RolCorteFiltro] = []
     vistos: set[RolCorteFiltro] = set()
     for bruto in valor.split(","):
@@ -194,10 +199,10 @@ def parse_roles_corte(valor: str | None) -> list[RolCorteFiltro] | None:
         filtros.append(filtro)
     if not filtros:
         return None
-    if len(filtros) > MAX_ROLES:
+    if len(filtros) > max_roles:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Máximo {MAX_ROLES} roles por consulta",
+            detail=f"Máximo {max_roles} roles por consulta",
         )
     return filtros
 
@@ -231,11 +236,13 @@ def filtrar_por_roles_corte(query, modelo, roles: list[RolCorteFiltro] | None):
     return query if condicion is None else query.filter(condicion)
 
 
-def parse_roles_origen(valor: str | None) -> list[RolFiltro] | None:
+def parse_roles_origen(
+    valor: str | list[str] | None, max_roles: int = MAX_ROLES
+) -> list[RolFiltro] | None:
     """`roles_origen`: igual que `roles` de Mis Causas (`rol` o `rol|tribunal`),
     pero el rol se guarda sin espacios en `causa_corte.origen_rol`
     (`C - 711 - 2026` → `C-711-2026`)."""
-    roles = parse_roles(valor)
+    roles = parse_roles(valor, max_roles)
     if not roles:
         return None
     return [("".join(r.split()), t) for r, t in roles]
