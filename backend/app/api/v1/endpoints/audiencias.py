@@ -18,6 +18,7 @@ import uuid
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import UPLOAD_DIR
@@ -46,7 +47,7 @@ from app.services.estado_diario_service import EstadoDiarioService
 
 logger = logging.getLogger(__name__)
 
-from app.core.filtro_roles import DESC_ROLES, parse_roles
+from app.core.filtro_roles import DESC_ROLES, MAX_ROLES_POST, parse_roles
 
 router = APIRouter(prefix="/audiencias", tags=["Audiencias"])
 
@@ -76,6 +77,50 @@ def listar_audiencias(
     db: Session = Depends(get_db_tenant),
     current_user: Usuario = Depends(get_usuario_actual),
 ):
+    return _listar_audiencias(
+        materia, tipo_audiencia, tribunal, busqueda, rut, origen_id, desde, hasta,
+        incluir_pasadas, parse_roles(roles), page, limit, db,
+    )
+
+
+class BuscarAudienciasRequest(BaseModel):
+    """Los filtros de `GET /audiencias`, en el body: con una cartera grande
+    `roles` no cabe en la URL (414)."""
+    materia: str | None = Field(None, description="Nombre de la hoja: Familia, Laboral, Penal")
+    tipo_audiencia: str | None = None
+    tribunal: str | None = Field(None, description="Coincidencia parcial")
+    busqueda: str | None = Field(None, description="Busca en carátula, RIT y RUC")
+    rut: str | None = None
+    origen_id: int | None = None
+    desde: date | None = Field(None, description="Fecha de audiencia mínima. Por defecto, hoy.")
+    hasta: date | None = None
+    incluir_pasadas: bool = False
+    roles: list[str] | str | None = Field(None, description=f"{DESC_ROLES} Acepta lista. Máximo {MAX_ROLES_POST}.")
+    page: int | None = Field(None, ge=1)
+    limit: int | None = Field(None, ge=1, le=500)
+
+
+@router.post(
+    "/buscar",
+    response_model=AudienciaListResponse,
+    summary="Listar audiencias (filtros en el body)",
+)
+def buscar_audiencias(
+    body: BuscarAudienciasRequest,
+    db: Session = Depends(get_db_tenant),
+    current_user: Usuario = Depends(get_usuario_actual),
+):
+    return _listar_audiencias(
+        body.materia, body.tipo_audiencia, body.tribunal, body.busqueda, body.rut,
+        body.origen_id, body.desde, body.hasta, body.incluir_pasadas,
+        parse_roles(body.roles, MAX_ROLES_POST), body.page, body.limit, db,
+    )
+
+
+def _listar_audiencias(
+    materia, tipo_audiencia, tribunal, busqueda, rut, origen_id, desde, hasta,
+    incluir_pasadas, roles, page, limit, db,
+):
     # "Próximas" es el default del módulo; `incluir_pasadas` es la vía explícita
     # para ver el histórico sin tener que inventar una fecha de inicio.
     if desde is None and not incluir_pasadas:
@@ -91,7 +136,7 @@ def listar_audiencias(
         origen_id=origen_id,
         desde=desde,
         hasta=hasta,
-        roles=parse_roles(roles),
+        roles=roles,
         page=page,
         limit=limit,
     )
@@ -126,6 +171,46 @@ def resumen(
     Los conteos usan el MISMO recorte temporal que el listado; si no, la pestaña
     diría 40 y la tabla mostraría 8.
     """
+    return _resumen(
+        tipo_audiencia, tribunal, busqueda, rut, origen_id, desde, hasta,
+        incluir_pasadas, parse_roles(roles), db,
+    )
+
+
+class BuscarResumenRequest(BaseModel):
+    """Los filtros de `GET /audiencias/resumen`, en el body."""
+    tipo_audiencia: str | None = None
+    tribunal: str | None = None
+    busqueda: str | None = None
+    rut: str | None = None
+    origen_id: int | None = None
+    desde: date | None = None
+    hasta: date | None = None
+    incluir_pasadas: bool = False
+    roles: list[str] | str | None = Field(None, description=f"{DESC_ROLES} Acepta lista. Máximo {MAX_ROLES_POST}.")
+
+
+@router.post(
+    "/resumen/buscar",
+    response_model=AudienciaResumenResponse,
+    summary="Conteo por materia (filtros en el body)",
+)
+def buscar_resumen(
+    body: BuscarResumenRequest,
+    db: Session = Depends(get_db_tenant),
+    current_user: Usuario = Depends(get_usuario_actual),
+):
+    return _resumen(
+        body.tipo_audiencia, body.tribunal, body.busqueda, body.rut, body.origen_id,
+        body.desde, body.hasta, body.incluir_pasadas,
+        parse_roles(body.roles, MAX_ROLES_POST), db,
+    )
+
+
+def _resumen(
+    tipo_audiencia, tribunal, busqueda, rut, origen_id, desde, hasta,
+    incluir_pasadas, roles, db,
+):
     if desde is None and not incluir_pasadas:
         desde = date.today()
 
@@ -138,7 +223,7 @@ def resumen(
         origen_id=origen_id,
         desde=desde,
         hasta=hasta,
-        roles=parse_roles(roles),
+        roles=roles,
     )
     return AudienciaResumenResponse(
         total=sum(c for _, c in conteos),

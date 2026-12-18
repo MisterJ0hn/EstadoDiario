@@ -100,7 +100,8 @@ SINCRONIZAR_PJUD = re.compile(r"^/api/v1/pjud/sincronizar_[a-z]+$")
 # Los listados de estado diario y causas con los filtros en el body (una cartera grande de
 # `roles` no cabe en la URL: 414). Son lecturas aunque el método sea POST.
 BUSQUEDAS_POR_POST = re.compile(
-    r"^/api/v1/(estado-diario/(no-leidos|leidos|pendientes|cortes)|causas(/cortes|/resumen)?)/buscar$"
+    r"^/api/v1/(estado-diario/(no-leidos|leidos|pendientes|cortes)"
+    r"|(causas|audiencias|movimientos)(/cortes|/resumen)?)/buscar$"
 )
 
 METODOS_DE_LECTURA = frozenset({"GET", "HEAD", "OPTIONS"})

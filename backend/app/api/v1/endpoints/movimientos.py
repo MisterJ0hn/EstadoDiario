@@ -11,6 +11,7 @@ import uuid
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query, UploadFile, File, Form
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import UPLOAD_DIR
@@ -38,7 +39,7 @@ from app.services.movimiento_import_service import (
 
 logger = logging.getLogger(__name__)
 
-from app.core.filtro_roles import DESC_ROLES, parse_roles
+from app.core.filtro_roles import DESC_ROLES, MAX_ROLES_POST, parse_roles
 
 router = APIRouter(prefix="/movimientos", tags=["Movimientos"])
 
@@ -79,6 +80,50 @@ def listar_movimientos(
     db: Session = Depends(get_db_tenant),
     current_user: Usuario = Depends(get_usuario_actual),
 ):
+    return _listar_movimientos(
+        materia, estado_causa, tribunal, busqueda, rut, origen_id,
+        fecha_desde, fecha_hasta, vigencia, parse_roles(roles), page, limit, db,
+    )
+
+
+class BuscarMovimientosRequest(BaseModel):
+    """Los filtros de `GET /movimientos`, en el body: con una cartera grande
+    `roles` no cabe en la URL (414)."""
+    materia: str | None = Field(None, description="Nombre de la hoja: Civil, Familia, ...")
+    estado_causa: str | None = None
+    tribunal: str | None = Field(None, description="Coincidencia parcial")
+    busqueda: str | None = Field(None, description="Busca en caratulado y rol/rit")
+    rut: str | None = None
+    origen_id: int | None = None
+    fecha_desde: str | None = Field(None, description="Fecha del archivo (YYYY-MM-DD)")
+    fecha_hasta: str | None = None
+    vigencia: str | None = Field(VIGENTES, description="vigentes | finalizadas | vacío para todas")
+    roles: list[str] | str | None = Field(None, description=f"{DESC_ROLES} Acepta lista. Máximo {MAX_ROLES_POST}.")
+    page: int | None = Field(None, ge=1)
+    limit: int | None = Field(None, ge=1, le=500)
+
+
+@router.post(
+    "/buscar",
+    response_model=MovimientoListResponse,
+    summary="Listar movimientos (filtros en el body)",
+)
+def buscar_movimientos(
+    body: BuscarMovimientosRequest,
+    db: Session = Depends(get_db_tenant),
+    current_user: Usuario = Depends(get_usuario_actual),
+):
+    return _listar_movimientos(
+        body.materia, body.estado_causa, body.tribunal, body.busqueda, body.rut,
+        body.origen_id, body.fecha_desde, body.fecha_hasta, body.vigencia,
+        parse_roles(body.roles, MAX_ROLES_POST), body.page, body.limit, db,
+    )
+
+
+def _listar_movimientos(
+    materia, estado_causa, tribunal, busqueda, rut, origen_id,
+    fecha_desde, fecha_hasta, vigencia, roles, page, limit, db,
+):
     repo = MovimientoRepository(db)
     items, total, current_page, total_pages = repo.find_filtered(
         materia=materia,
@@ -90,7 +135,7 @@ def listar_movimientos(
         fecha_desde=fecha_desde,
         fecha_hasta=fecha_hasta,
         vigencia=_vigencia(vigencia),
-        roles=parse_roles(roles),
+        roles=roles,
         page=page,
         limit=limit,
     )
@@ -121,6 +166,41 @@ def resumen(
 ):
     """Alimenta las pestañas por materia y el combo de estado de causa. La
     agregación la hace la base de datos (GROUP BY / DISTINCT)."""
+    return _resumen(
+        estado_causa, tribunal, busqueda, rut, origen_id, fecha_desde, fecha_hasta,
+        parse_roles(roles), db,
+    )
+
+
+class BuscarResumenRequest(BaseModel):
+    """Los filtros de `GET /movimientos/resumen`, en el body."""
+    estado_causa: str | None = None
+    tribunal: str | None = None
+    busqueda: str | None = None
+    rut: str | None = None
+    origen_id: int | None = None
+    fecha_desde: str | None = None
+    fecha_hasta: str | None = None
+    roles: list[str] | str | None = Field(None, description=f"{DESC_ROLES} Acepta lista. Máximo {MAX_ROLES_POST}.")
+
+
+@router.post(
+    "/resumen/buscar",
+    response_model=MovimientoResumenResponse,
+    summary="Conteo por materia (filtros en el body)",
+)
+def buscar_resumen(
+    body: BuscarResumenRequest,
+    db: Session = Depends(get_db_tenant),
+    current_user: Usuario = Depends(get_usuario_actual),
+):
+    return _resumen(
+        body.estado_causa, body.tribunal, body.busqueda, body.rut, body.origen_id,
+        body.fecha_desde, body.fecha_hasta, parse_roles(body.roles, MAX_ROLES_POST), db,
+    )
+
+
+def _resumen(estado_causa, tribunal, busqueda, rut, origen_id, fecha_desde, fecha_hasta, roles, db):
     repo = MovimientoRepository(db)
     conteos = repo.contar_por_materia(
         estado_causa=estado_causa,
@@ -130,7 +210,7 @@ def resumen(
         origen_id=origen_id,
         fecha_desde=fecha_desde,
         fecha_hasta=fecha_hasta,
-        roles=parse_roles(roles),
+        roles=roles,
     )
     return MovimientoResumenResponse(
         total=sum(c for _, c in conteos),
