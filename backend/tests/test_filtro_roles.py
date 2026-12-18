@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.core.database import BaseTenant
-from app.core.filtro_roles import MAX_ROLES, parse_roles
+from app.core.filtro_roles import MAX_ROLES, MAX_ROLES_POST, parse_roles
 from app.models.audiencia import Audiencia
 from app.models.estado_diario_origen import EstadoDiarioOrigen
 from app.repositories.audiencia_repository import AudienciaRepository
@@ -162,3 +162,11 @@ def test_corte_con_o_con_tilde_y_otra_corte_no_se_mezclan(cortes):
         cortes.query(CausaCorte), CausaCorte, parse_roles_corte("3085-2026|C.A. de Concepción")
     ).all()
     assert [f.rol for f in filas] == [("3085")]
+
+
+def test_post_acepta_lista_y_un_tope_mayor():
+    assert parse_roles(["C-1-2020|Trib A", "C-2-2021"]) == [("C-1-2020", "Trib A"), ("C-2-2021", None)]
+    muchos = [f"C-{i}-2020" for i in range(MAX_ROLES + 1)]
+    assert len(parse_roles(muchos, MAX_ROLES_POST)) == MAX_ROLES + 1
+    with pytest.raises(HTTPException):
+        parse_roles(muchos)  # por GET el tope sigue siendo MAX_ROLES

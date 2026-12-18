@@ -6,14 +6,15 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, Query, Request, UploadFile, File, Form
 from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import UPLOAD_DIR, settings
 from app.core.database import get_db_maestra
 from app.core.credenciales_pjud import Sellador, sellador_solicitado
 from app.core.filtro_roles import (
-    DESC_ROLES, DESC_ROLES_CORTE, DESC_ROLES_ORIGEN, parse_roles, parse_roles_corte,
-    parse_roles_origen,
+    DESC_ROLES, DESC_ROLES_CORTE, DESC_ROLES_ORIGEN, MAX_ROLES_POST, parse_roles,
+    parse_roles_corte, parse_roles_origen,
 )
 from app.core.deps import TenantContexto, get_db_tenant, get_tenant_actual, get_usuario_actual
 from app.models.usuario import Usuario
@@ -365,6 +366,80 @@ def pendientes(
         parse_roles(roles),
     )
     return _con_credenciales(resultado, db, sellador)
+
+
+# ── Búsqueda por POST (lista de roles larga) ──────────────
+# Los GET de arriba llevan `roles` en la URL y con carteras grandes el proxy
+# responde 414. Estos reciben lo mismo en el body: mismos filtros, misma
+# respuesta, pero sin el tope de la URL (MAX_ROLES_POST). `incluir_credenciales`
+# sigue siendo query param porque lo resuelve el `sellador`.
+
+class BuscarMovimientosRequest(BaseModel):
+    jurisdiccion: int | None = None
+    fecha_desde: str | None = None
+    fecha_hasta: str | None = None
+    rut: str | None = None
+    page: int | None = None
+    limit: int | None = None
+    roles: list[str] | str | None = Field(
+        None,
+        description=(
+            "Opcional. Lista de causas, cada una `rol` o `rol|tribunal` "
+            "(también se acepta un string separado por comas). "
+            f"Máximo {MAX_ROLES_POST}. Sin roles, no se filtra."
+        ),
+    )
+
+
+def _buscar(metodo: str, body: BuscarMovimientosRequest, db: Session, sellador):
+    service = EstadoDiarioService(db)
+    resultado = getattr(service, metodo)(
+        body.jurisdiccion, body.fecha_desde, body.fecha_hasta, body.rut,
+        body.page, body.limit, parse_roles(body.roles, MAX_ROLES_POST),
+    )
+    return _con_credenciales(resultado, db, sellador)
+
+
+@router.post(
+    "/no-leidos/buscar",
+    response_model=MovimientoListResponse,
+    summary="Movimientos no leídos (filtros en el body)",
+)
+def no_leidos_buscar(
+    body: BuscarMovimientosRequest,
+    db: Session = Depends(get_db_tenant),
+    current_user: Usuario = Depends(get_usuario_actual),
+    sellador: Sellador | None = Depends(sellador_solicitado),
+):
+    return _buscar("get_movimientos_no_leidos", body, db, sellador)
+
+
+@router.post(
+    "/leidos/buscar",
+    response_model=MovimientoListResponse,
+    summary="Movimientos leídos (filtros en el body)",
+)
+def leidos_buscar(
+    body: BuscarMovimientosRequest,
+    db: Session = Depends(get_db_tenant),
+    current_user: Usuario = Depends(get_usuario_actual),
+    sellador: Sellador | None = Depends(sellador_solicitado),
+):
+    return _buscar("get_movimientos_leidos", body, db, sellador)
+
+
+@router.post(
+    "/pendientes/buscar",
+    response_model=MovimientoListResponse,
+    summary="Movimientos pendientes (filtros en el body)",
+)
+def pendientes_buscar(
+    body: BuscarMovimientosRequest,
+    db: Session = Depends(get_db_tenant),
+    current_user: Usuario = Depends(get_usuario_actual),
+    sellador: Sellador | None = Depends(sellador_solicitado),
+):
+    return _buscar("get_movimientos_pendientes", body, db, sellador)
 
 
 @router.get(

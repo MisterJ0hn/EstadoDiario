@@ -780,3 +780,10 @@ def test_http_no_se_puede_falsear_la_ip_con_x_forwarded_for(base, cliente_http):
         "/api/v1/causas", headers={"X-API-Key": key, "X-Forwarded-For": "1.1.1.1, 8.8.8.8"}
     )
     assert real.status_code == 200
+
+
+def test_busqueda_por_post_de_estado_diario_es_lectura():
+    from app.core.api_key import es_lectura
+    for tab in ("no-leidos", "leidos", "pendientes"):
+        assert es_lectura("POST", f"/api/v1/estado-diario/{tab}/buscar")
+    assert not es_lectura("POST", "/api/v1/estado-diario/12/leido")

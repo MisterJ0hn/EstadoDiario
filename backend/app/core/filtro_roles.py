@@ -28,6 +28,10 @@ from sqlalchemy import and_, func, or_
 # cabeceras del proxy es de algunos KB; con roles de ~15 caracteres esto entra.
 MAX_ROLES = 300
 
+# Tope para los endpoints POST `/buscar`: ahí los roles viajan en el body y no
+# hay límite de URL, así que una cartera completa (miles de causas) cabe.
+MAX_ROLES_POST = 10000
+
 # (rol, tribunal o None). Tribunal None = cualquier tribunal.
 RolFiltro = tuple[str, str | None]
 
@@ -40,10 +44,17 @@ DESC_ROLES = (
 )
 
 
-def parse_roles(valor: str | None) -> list[RolFiltro] | None:
-    """`"C-1-2020|Trib A, C-2-2021"` → `[("C-1-2020", "Trib A"), ("C-2-2021", None)]`."""
+def parse_roles(
+    valor: str | list[str] | None, max_roles: int = MAX_ROLES
+) -> list[RolFiltro] | None:
+    """`"C-1-2020|Trib A, C-2-2021"` → `[("C-1-2020", "Trib A"), ("C-2-2021", None)]`.
+
+    Acepta también una lista de entradas (`["C-1-2020|Trib A", "C-2-2021"]`), que
+    es como llegan en el body de los POST `/buscar`."""
     if not valor:
         return None
+    if isinstance(valor, list):
+        valor = ",".join(valor)
     roles: list[RolFiltro] = []
     vistos: set[RolFiltro] = set()
     for bruto in valor.split(","):
@@ -58,10 +69,10 @@ def parse_roles(valor: str | None) -> list[RolFiltro] | None:
         roles.append((rol, tribunal))
     if not roles:
         return None
-    if len(roles) > MAX_ROLES:
+    if len(roles) > max_roles:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Máximo {MAX_ROLES} roles por consulta",
+            detail=f"Máximo {max_roles} roles por consulta",
         )
     return roles
 

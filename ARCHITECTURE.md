@@ -894,6 +894,7 @@ configurar la casilla son de la plataforma.
 | GET    | /api/v1/estado-diario/no-leidos             | Movimientos no leídos        |
 | GET    | /api/v1/estado-diario/leidos                | Movimientos leídos           |
 | GET    | /api/v1/estado-diario/pendientes            | Movimientos pendientes       |
+| POST   | /api/v1/estado-diario/{no-leidos\|leidos\|pendientes}/buscar | Igual que el GET, filtros en el body (`roles` hasta 10.000; el GET admite 300 y la URL no soporta más) |
 | GET    | /api/v1/estado-diario/{id}                  | Detalle de movimiento        |
 | POST   | /api/v1/estado-diario/{id}/leido            | Marcar como leído            |
 | POST   | /api/v1/estado-diario/{id}/pendiente        | Marcar como pendiente        |
