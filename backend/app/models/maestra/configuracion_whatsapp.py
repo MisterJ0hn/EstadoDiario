@@ -41,6 +41,12 @@ class ConfiguracionWhatsapp(BaseMaestra):
     meta_app_secret_cifrado: Mapped[Optional[str]] = mapped_column(Text)
     meta_version_api: Mapped[Optional[str]] = mapped_column(String(10), default="v21.0")
 
+    # Cómo se envía el recordatorio: 'plantilla' (aprobada en Meta, con botones) o
+    # 'texto' (mensaje de texto libre, para cuando las plantillas aún no están
+    # habilitadas). Meta solo entrega texto libre dentro de las 24 h posteriores
+    # al último mensaje del destinatario, y no admite botones de respuesta rápida.
+    modo_envio: Mapped[str] = mapped_column(String(10), default="plantilla", server_default="plantilla")
+
     # Plantilla aprobada en Meta (requerida para mensajes que inicia la empresa).
     # Se envía por nombre e idioma, con 3 variables: rol, detalle e id del movimiento.
     plantilla_nombre: Mapped[Optional[str]] = mapped_column(String(100))

@@ -148,6 +148,24 @@ class MetaWhatsappClient:
         nombre = datos.get("verified_name")
         return f"{numero} ({nombre})" if nombre else str(numero)
 
+    def enviar_texto(self, *, telefono: str, texto: str) -> str:
+        """Envía un mensaje de texto libre y devuelve el id del mensaje (`wamid...`).
+
+        Meta solo lo entrega si el destinatario escribió al número en las últimas
+        24 h; fuera de esa ventana rechaza el envío y hace falta una plantilla."""
+        cuerpo = {
+            "messaging_product": "whatsapp",
+            "to": normalizar_telefono(telefono),
+            "type": "text",
+            "text": {"body": texto, "preview_url": False},
+        }
+        datos = self._llamar("POST", f"{self.phone_number_id}/messages", json=cuerpo)
+        mensajes = datos.get("messages") or []
+        mensaje_id = (mensajes[0].get("id") if mensajes else None) or ""
+        if not mensaje_id:
+            raise ErrorMeta("Meta aceptó el mensaje pero no devolvió su id")
+        return mensaje_id
+
     def enviar_plantilla(
         self,
         *,
@@ -215,7 +233,8 @@ class WhatsappService:
             return {"exito": False, "mensaje": "El envío de WhatsApp está desactivado", "procesados": 0}
         if not config.meta_token_cifrado or not config.meta_phone_number_id:
             return {"exito": False, "mensaje": "Falta configurar el token y el Phone Number ID de Meta", "procesados": 0}
-        if not config.plantilla_nombre:
+        modo_texto = (config.modo_envio or "plantilla") == "texto"
+        if not modo_texto and not config.plantilla_nombre:
             return {"exito": False, "mensaje": "Falta el nombre de la plantilla aprobada", "procesados": 0}
 
         try:
@@ -239,13 +258,19 @@ class WhatsappService:
 
             try:
                 movimiento = agenda.estado_diario
-                mensaje_id = cliente_meta.enviar_plantilla(
-                    telefono=agenda.whatsapp_telefono,
-                    nombre=config.plantilla_nombre.strip(),
-                    idioma=idioma,
-                    variables=self._variables_plantilla(agenda, movimiento),
-                    payloads_botones=payloads,
-                )
+                if modo_texto:
+                    mensaje_id = cliente_meta.enviar_texto(
+                        telefono=agenda.whatsapp_telefono,
+                        texto=self._texto_recordatorio(agenda, movimiento),
+                    )
+                else:
+                    mensaje_id = cliente_meta.enviar_plantilla(
+                        telefono=agenda.whatsapp_telefono,
+                        nombre=config.plantilla_nombre.strip(),
+                        idioma=idioma,
+                        variables=self._variables_plantilla(agenda, movimiento),
+                        payloads_botones=payloads,
+                    )
                 agenda.enviado = True
                 agenda.fecha_envio = datetime.now(timezone.utc)
                 agenda.whatsapp_mensaje_id = mensaje_id
@@ -292,6 +317,16 @@ class WhatsappService:
             "enviados": enviados,
             "errores": errores,
         }
+
+    @staticmethod
+    def _texto_recordatorio(agenda: EstadoDiarioAgenda, movimiento) -> str:
+        # Mismos datos que las 3 variables de la plantilla, en texto libre.
+        return (
+            "Recordatorio de Estado Diario\n"
+            f"Rol: {_limpiar_variable(str(movimiento.rol or ''))}\n"
+            f"Detalle: {_limpiar_variable(str(agenda.detalle or ''))}\n"
+            f"Movimiento N°: {movimiento.id}"
+        )
 
     @staticmethod
     def _variables_plantilla(agenda: EstadoDiarioAgenda, movimiento) -> list[str]:

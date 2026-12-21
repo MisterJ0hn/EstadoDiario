@@ -13,6 +13,7 @@ class ConfiguracionWhatsappResponse(BaseModel):
     tiene_verify_token: bool = False
     tiene_app_secret: bool = False
     meta_version_api: str | None
+    modo_envio: str = "plantilla"
     plantilla_nombre: str | None
     plantilla_idioma: str | None
     plantilla_botones: str | None
@@ -33,6 +34,7 @@ class ConfiguracionWhatsappUpdate(BaseModel):
     meta_app_secret: Optional[str] = None
     meta_phone_number_id: Optional[str] = Field(default=None, max_length=40)
     meta_version_api: Optional[str] = Field(default=None, max_length=10, pattern=r"^v\d+\.\d+$")
+    modo_envio: str = Field(default="plantilla", pattern=r"^(plantilla|texto)$")
     plantilla_nombre: Optional[str] = Field(default=None, max_length=100)
     plantilla_idioma: Optional[str] = Field(default=None, max_length=10)
     # Payloads de los botones en orden, separados por coma: "0,60,1440"

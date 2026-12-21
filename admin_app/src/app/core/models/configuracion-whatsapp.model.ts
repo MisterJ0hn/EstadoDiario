@@ -5,6 +5,8 @@ export interface ConfiguracionWhatsapp {
   tiene_verify_token: boolean;
   tiene_app_secret: boolean;
   meta_version_api: string | null;
+  /** 'plantilla' (aprobada en Meta, con botones) o 'texto' (mensaje libre, sin botones). */
+  modo_envio: 'plantilla' | 'texto';
   plantilla_nombre: string | null;
   plantilla_idioma: string | null;
   /** Payload de cada botón de la plantilla, en orden y separados por coma: "0,60,1440" */
@@ -23,6 +25,7 @@ export interface ConfiguracionWhatsappUpdate {
   meta_app_secret?: string | null;
   meta_phone_number_id: string | null;
   meta_version_api: string | null;
+  modo_envio: 'plantilla' | 'texto';
   plantilla_nombre: string | null;
   plantilla_idioma: string | null;
   plantilla_botones: string | null;

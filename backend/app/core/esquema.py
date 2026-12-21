@@ -114,6 +114,8 @@ COLUMNAS_NUEVAS_MAESTRA: list[tuple[str, str, str]] = [
     ("configuracion_whatsapp", "plantilla_nombre", "VARCHAR(100)"),
     ("configuracion_whatsapp", "plantilla_idioma", "VARCHAR(10) DEFAULT 'es'"),
     ("configuracion_whatsapp", "plantilla_botones", "VARCHAR(100)"),
+    # 'plantilla' (por defecto, el comportamiento histórico) o 'texto'.
+    ("configuracion_whatsapp", "modo_envio", "VARCHAR(10) DEFAULT 'plantilla'"),
 ]
 
 COLUMNAS_NUEVAS_TENANT: list[tuple[str, str, str]] = [

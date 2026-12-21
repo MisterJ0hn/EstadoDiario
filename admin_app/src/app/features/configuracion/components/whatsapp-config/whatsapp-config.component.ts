@@ -66,6 +66,23 @@ import { ConfiguracionWhatsapp, ConfiguracionWhatsappUpdate } from '@core/models
 
             <hr class="border-neutral-200" />
 
+            <div>
+              <label class="form-label" for="modo-envio">Modo de envío</label>
+              <select id="modo-envio" class="form-input" [(ngModel)]="modelo.modo_envio">
+                <option value="plantilla">Plantilla aprobada (con botones)</option>
+                <option value="texto">Solo texto</option>
+              </select>
+              @if (modelo.modo_envio === 'texto') {
+                <div class="alert-warning mt-2 text-sm">
+                  Use «Solo texto» mientras las plantillas no estén habilitadas. Meta solo entrega
+                  texto libre a quien escribió a este número en las últimas 24 horas; a los demás
+                  el envío se rechaza y queda el error en el recordatorio. Este modo no lleva
+                  botones, así que no se puede responder «Resuelto» ni postergar desde WhatsApp.
+                </div>
+              }
+            </div>
+
+            @if (modelo.modo_envio !== 'texto') {
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label class="form-label">Nombre de la plantilla aprobada <span class="text-danger-600">*</span></label>
@@ -94,6 +111,7 @@ import { ConfiguracionWhatsapp, ConfiguracionWhatsappUpdate } from '@core/models
                 no tiene botones.
               </p>
             </div>
+            }
 
             <hr class="border-neutral-200" />
 
@@ -171,6 +189,7 @@ export class WhatsappConfigComponent implements OnInit {
     meta_app_secret: '',
     meta_phone_number_id: '',
     meta_version_api: 'v21.0',
+    modo_envio: 'plantilla',
     plantilla_nombre: '',
     plantilla_idioma: 'es',
     plantilla_botones: '',
@@ -200,6 +219,7 @@ export class WhatsappConfigComponent implements OnInit {
           meta_app_secret: '',
           meta_phone_number_id: config.meta_phone_number_id ?? '',
           meta_version_api: config.meta_version_api ?? 'v21.0',
+          modo_envio: config.modo_envio ?? 'plantilla',
           plantilla_nombre: config.plantilla_nombre ?? '',
           plantilla_idioma: config.plantilla_idioma ?? 'es',
           plantilla_botones: config.plantilla_botones ?? '',
@@ -235,7 +255,7 @@ export class WhatsappConfigComponent implements OnInit {
     if (this.modelo.activo) {
       if (!this.modelo.meta_token && !this.tieneToken()) return 'Indique el token de acceso de Meta';
       if (!this.modelo.meta_phone_number_id) return 'Indique el Phone Number ID';
-      if (!this.modelo.plantilla_nombre) return 'Indique el nombre de la plantilla para activar el envío';
+      if (this.modelo.modo_envio === 'plantilla' && !this.modelo.plantilla_nombre) return 'Indique el nombre de la plantilla para activar el envío';
     }
     const botones = (this.modelo.plantilla_botones ?? '').trim();
     if (botones && !/^\d+(\s*,\s*\d+)*$/.test(botones)) {

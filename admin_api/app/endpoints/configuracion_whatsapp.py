@@ -34,6 +34,7 @@ def _a_response(config) -> ConfiguracionWhatsappResponse:
         tiene_verify_token=bool(config.meta_verify_token_cifrado),
         tiene_app_secret=bool(config.meta_app_secret_cifrado),
         meta_version_api=config.meta_version_api,
+        modo_envio=config.modo_envio or "plantilla",
         plantilla_nombre=config.plantilla_nombre,
         plantilla_idioma=config.plantilla_idioma,
         plantilla_botones=config.plantilla_botones,
@@ -68,6 +69,7 @@ def guardar_configuracion(
     config.activo = datos.activo
     config.meta_phone_number_id = (datos.meta_phone_number_id or "").strip() or None
     config.meta_version_api = (datos.meta_version_api or "").strip() or "v21.0"
+    config.modo_envio = datos.modo_envio
     config.plantilla_nombre = (datos.plantilla_nombre or "").strip() or None
     config.plantilla_idioma = (datos.plantilla_idioma or "").strip() or "es"
     config.plantilla_botones = ",".join(
