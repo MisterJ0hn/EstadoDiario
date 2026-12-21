@@ -116,6 +116,14 @@ COLUMNAS_NUEVAS_MAESTRA: list[tuple[str, str, str]] = [
     ("configuracion_whatsapp", "plantilla_botones", "VARCHAR(100)"),
     # 'plantilla' (por defecto, el comportamiento histórico) o 'texto'.
     ("configuracion_whatsapp", "modo_envio", "VARCHAR(10) DEFAULT 'plantilla'"),
+    # Proveedor de WhatsApp: 'meta' (Cloud API, por defecto) o 'twilio'. Las
+    # columnas de Twilio ya existen en las bases antiguas; la verificación de
+    # columna existente las deja en paz y en las nuevas las crea.
+    ("configuracion_whatsapp", "proveedor", "VARCHAR(10) DEFAULT 'meta'"),
+    ("configuracion_whatsapp", "twilio_account_sid", "VARCHAR(64)"),
+    ("configuracion_whatsapp", "twilio_auth_token_cifrado", "TEXT"),
+    ("configuracion_whatsapp", "twilio_numero_whatsapp", "VARCHAR(40)"),
+    ("configuracion_whatsapp", "plantilla_content_sid", "VARCHAR(64)"),
 ]
 
 COLUMNAS_NUEVAS_TENANT: list[tuple[str, str, str]] = [

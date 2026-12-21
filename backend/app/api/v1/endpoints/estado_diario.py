@@ -39,7 +39,7 @@ from app.services.estado_diario_service import EstadoDiarioService
 from app.services.import_service import ImportService
 from app.repositories.estado_diario_origen_repository import EstadoDiarioOrigenRepository
 from app.services import auditoria_service as auditoria
-from app.services import whatsapp_webhook_service
+from app.services import twilio_webhook_service, whatsapp_webhook_service
 from app.services.pjud_cola_service import encolar_estado_diario
 
 logger = logging.getLogger(__name__)
@@ -774,4 +774,66 @@ async def webhook_whatsapp(
         db_maestra,
         cuerpo,
         firma=request.headers.get("X-Hub-Signature-256"),
+    )
+
+
+# Webhook de Twilio. Mismas reglas que `/request-wa` (ver el OJO de arriba): va
+# contra la base PRINCIPAL y sin `get_db_tenant`, porque Twilio no manda Bearer.
+async def _leer_datos_webhook(request: Request) -> dict:
+    """Twilio postea application/x-www-form-urlencoded; se aceptan además JSON y
+    query string para poder probar el endpoint a mano."""
+    try:
+        formulario = await request.form()
+        if formulario:
+            return {clave: str(valor) for clave, valor in formulario.multi_items()}
+    except Exception:
+        logger.warning("No se pudo leer el body como formulario", exc_info=True)
+
+    try:
+        cuerpo = await request.json()
+        if isinstance(cuerpo, dict) and cuerpo:
+            return cuerpo
+    except Exception:
+        pass  # Body vacío o no-JSON: se cae a los query params.
+
+    return dict(request.query_params)
+
+
+def _urls_candidatas(request: Request) -> list[str]:
+    """URLs contra las que se prueba la firma de Twilio.
+
+    Twilio firma la URL exacta de su consola. El backend corre detrás de un proxy
+    y ve otra (http y un host interno): se prueba primero la pública
+    (PUBLIC_BASE_URL), luego lo que reporta el proxy y por último la propia.
+    """
+    ruta = request.url.path
+    if request.url.query:
+        ruta = f"{ruta}?{request.url.query}"
+
+    candidatas = [f"{settings.PUBLIC_BASE_URL.rstrip('/')}{ruta}"]
+    proto = request.headers.get("x-forwarded-proto")
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host")
+    if proto and host:
+        candidatas.append(f"{proto}://{host}{ruta}")
+    candidatas.append(str(request.url))
+    return list(dict.fromkeys(candidatas))
+
+
+@router.post(
+    "/request-tw",
+    response_model=WebhookResponse,
+    summary="Webhook de Twilio (sin autenticación, valida X-Twilio-Signature)",
+)
+async def webhook_twilio(
+    request: Request,
+    db_maestra: Session = Depends(get_db_maestra),
+):
+    """Endpoint público para los callbacks de Twilio; lo autentica la firma
+    X-Twilio-Signature (se apaga con `validar_firma_webhook`)."""
+    datos = await _leer_datos_webhook(request)
+    return twilio_webhook_service.procesar_callback(
+        db_maestra,
+        datos,
+        firma=request.headers.get("X-Twilio-Signature"),
+        urls=_urls_candidatas(request),
     )

@@ -10,6 +10,7 @@ callback, y la fila de `WhatsappEnvio` que se escribe al enviar y es lo que desp
 permite saber de qué cliente era el mensaje.
 """
 
+import base64
 import hashlib
 import hmac
 import logging
@@ -85,6 +86,37 @@ def validar_firma_meta(
     if not hmac.compare_digest(esperada, firma.strip()):
         return "Firma X-Hub-Signature-256 inválida"
     return None
+
+
+def validar_firma_twilio(
+    db_maestra: Session, urls: list[str], params: dict, firma: Optional[str]
+) -> Optional[str]:
+    """Verifica la cabecera X-Twilio-Signature del webhook `/request-tw`.
+
+    Devuelve None si el request es legítimo (o si la validación está apagada) y,
+    si no, el motivo del rechazo.
+
+    Twilio firma con HMAC-SHA1 y el Auth Token: URL exacta que tiene configurada
+    en su consola + cada parámetro del POST (nombre y valor, ordenados por
+    nombre). Detrás del proxy el backend ve otra URL que la pública, por eso se
+    prueban varias candidatas (ver el endpoint).
+    """
+    config = ConfiguracionWhatsappRepository(db_maestra).get_or_create(None)
+
+    if not config.validar_firma_webhook:
+        return None
+    if not config.twilio_auth_token_cifrado:
+        return "La validación de firma está activa pero falta el Auth Token de Twilio"
+    if not firma:
+        return "Falta la cabecera X-Twilio-Signature"
+
+    token = descifrar(config.twilio_auth_token_cifrado).encode()
+    parametros = "".join(f"{k}{params[k]}" for k in sorted(params))
+    for url in urls:
+        digest = hmac.new(token, (url + parametros).encode(), hashlib.sha1).digest()
+        if hmac.compare_digest(base64.b64encode(digest).decode(), firma.strip()):
+            return None
+    return f"Firma X-Twilio-Signature inválida (URLs probadas: {', '.join(urls) or 'ninguna'})"
 
 
 # ── Cliente de la Cloud API ───────────────────────────────────────────────
@@ -214,6 +246,78 @@ class MetaWhatsappClient:
         return mensaje_id
 
 
+TWILIO_URL = "https://api.twilio.com/2010-04-01"
+
+
+def _canal_twilio(numero: str) -> str:
+    """"+56 9 1111 1111" o "whatsapp:+569..." → "whatsapp:+56911111111"."""
+    digitos = normalizar_telefono((numero or "").replace("whatsapp:", ""))
+    return f"whatsapp:+{digitos}"
+
+
+class TwilioWhatsappClient:
+    """Lo mismo que `MetaWhatsappClient`, por la API REST de Twilio (sin el SDK)."""
+
+    def __init__(self, config) -> None:
+        if not config.twilio_account_sid or not config.twilio_auth_token_cifrado:
+            raise ErrorMeta("Falta el Account SID o el Auth Token de Twilio")
+        if not config.twilio_numero_whatsapp:
+            raise ErrorMeta("Falta el número de WhatsApp emisor de Twilio")
+        self._sid = config.twilio_account_sid.strip()
+        self._token = descifrar(config.twilio_auth_token_cifrado)
+        self.numero = _canal_twilio(config.twilio_numero_whatsapp)
+
+    def _llamar(self, metodo: str, ruta: str, **kwargs) -> dict:
+        try:
+            respuesta = requests.request(
+                metodo,
+                f"{TWILIO_URL}/Accounts/{self._sid}{ruta}",
+                auth=(self._sid, self._token),
+                timeout=TIMEOUT_SEGUNDOS,
+                **kwargs,
+            )
+        except requests.RequestException as e:
+            raise ErrorMeta(f"No se pudo contactar a Twilio: {e}") from e
+        try:
+            datos = respuesta.json()
+        except ValueError:
+            datos = {}
+        if respuesta.status_code >= 400:
+            detalle = datos.get("message") or f"HTTP {respuesta.status_code}"
+            codigo = f" · código {datos['code']}" if datos.get("code") else ""
+            raise ErrorMeta(f"Error de Twilio: {detalle}{codigo}")
+        return datos
+
+    def probar(self) -> str:
+        """Lee la cuenta (no envía nada)."""
+        datos = self._llamar("GET", ".json")
+        nombre = datos.get("friendly_name") or self._sid
+        return f"Cuenta: {nombre} ({datos.get('status', 'sin estado')}). Emisor: {self.numero}"
+
+    def _enviar(self, telefono: str, campos: dict) -> str:
+        datos = self._llamar(
+            "POST", "/Messages.json",
+            data={"From": self.numero, "To": _canal_twilio(telefono), **campos},
+        )
+        sid = datos.get("sid") or ""
+        if not sid:
+            raise ErrorMeta("Twilio aceptó el mensaje pero no devolvió su SID")
+        return sid
+
+    def enviar_texto(self, *, telefono: str, texto: str) -> str:
+        """Texto libre: Twilio/WhatsApp lo entrega solo dentro de las 24 h
+        posteriores al último mensaje del destinatario (o en el sandbox, tras
+        unirse con el código)."""
+        return self._enviar(telefono, {"Body": texto})
+
+    def enviar_plantilla(self, *, telefono: str, content_sid: str, variables: list[str]) -> str:
+        import json
+        return self._enviar(telefono, {
+            "ContentSid": content_sid,
+            "ContentVariables": json.dumps({str(i + 1): v for i, v in enumerate(variables)}),
+        })
+
+
 def _limpiar_variable(texto: str) -> str:
     """Meta no admite saltos de línea, tabulaciones ni más de 4 espacios seguidos en
     una variable de plantilla, y rechaza una variable vacía."""
@@ -239,14 +343,20 @@ class WhatsappService:
 
         if not config.activo:
             return {"exito": False, "mensaje": "El envío de WhatsApp está desactivado", "procesados": 0}
-        if not config.meta_token_cifrado or not config.meta_phone_number_id:
-            return {"exito": False, "mensaje": "Falta configurar el token y el Phone Number ID de Meta", "procesados": 0}
+        usa_twilio = (config.proveedor or "meta") == "twilio"
         modo_texto = (config.modo_envio or "plantilla") == "texto"
-        if not modo_texto and not config.plantilla_nombre:
-            return {"exito": False, "mensaje": "Falta el nombre de la plantilla aprobada", "procesados": 0}
+
+        if usa_twilio:
+            if not modo_texto and not config.plantilla_content_sid:
+                return {"exito": False, "mensaje": "Falta el Content SID de la plantilla de Twilio", "procesados": 0}
+        else:
+            if not config.meta_token_cifrado or not config.meta_phone_number_id:
+                return {"exito": False, "mensaje": "Falta configurar el token y el Phone Number ID de Meta", "procesados": 0}
+            if not modo_texto and not config.plantilla_nombre:
+                return {"exito": False, "mensaje": "Falta el nombre de la plantilla aprobada", "procesados": 0}
 
         try:
-            cliente_meta = MetaWhatsappClient(config)
+            cliente_meta = TwilioWhatsappClient(config) if usa_twilio else MetaWhatsappClient(config)
         except ErrorMeta as e:
             return {"exito": False, "mensaje": str(e), "procesados": 0}
 
@@ -270,6 +380,12 @@ class WhatsappService:
                     mensaje_id = cliente_meta.enviar_texto(
                         telefono=agenda.whatsapp_telefono,
                         texto=self._texto_recordatorio(agenda, movimiento),
+                    )
+                elif usa_twilio:
+                    mensaje_id = cliente_meta.enviar_plantilla(
+                        telefono=agenda.whatsapp_telefono,
+                        content_sid=config.plantilla_content_sid.strip(),
+                        variables=self._variables_plantilla(agenda, movimiento),
                     )
                 else:
                     mensaje_id = cliente_meta.enviar_plantilla(

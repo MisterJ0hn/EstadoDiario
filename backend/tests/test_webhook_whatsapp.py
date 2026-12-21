@@ -45,6 +45,12 @@ def _config(**cambios):
         meta_verify_token_cifrado=cifrar("mi-verify-token"),
         meta_app_secret_cifrado=cifrar(APP_SECRET),
         meta_version_api="v21.0",
+        proveedor="meta",
+        modo_envio="plantilla",
+        twilio_account_sid="ACabc",
+        twilio_auth_token_cifrado=cifrar("auth-twilio"),
+        twilio_numero_whatsapp="+14155238886",
+        plantilla_content_sid="HXabc",
         plantilla_nombre="recordatorio_estado_diario",
         plantilla_idioma="es",
         plantilla_botones="0,60,1440",
@@ -559,3 +565,59 @@ def test_el_get_de_verificacion_no_lo_captura_la_ruta_con_parametro():
     assert ok.headers["content-type"].startswith("text/plain")
     assert mal.status_code == 403
     assert "Not authenticated" not in mal.text
+
+
+# ── Twilio y modo texto ──────────────────────────────────────────────────
+
+
+def _firma_twilio(url, params, token="auth-twilio"):
+    import base64
+    digest = hmac.new(
+        token.encode(), (url + "".join(f"{k}{params[k]}" for k in sorted(params))).encode(), hashlib.sha1
+    ).digest()
+    return base64.b64encode(digest).decode()
+
+
+def test_la_firma_de_twilio_valida_con_el_ejemplo_de_su_documentacion():
+    # Ejemplo publicado por Twilio: token 12345 → 0/KCTR6DLpKmkAf8muzZqo1nDgQ=
+    params = {"CallSid": "CA1234567890ABCDE", "Caller": "+12349013030", "Digits": "1234",
+              "From": "+12349013030", "To": "+18005551212"}
+    url = "https://mycompany.com/myapp.php?foo=1&bar=2"
+    config = _config(twilio_auth_token_cifrado=cifrar("12345"))
+    with patch.object(whatsapp_service, "ConfiguracionWhatsappRepository") as repo:
+        repo.return_value.get_or_create.return_value = config
+        ok = whatsapp_service.validar_firma_twilio(
+            MagicMock(), ["http://interna/x", url], params, "0/KCTR6DLpKmkAf8muzZqo1nDgQ="
+        )
+        malo = whatsapp_service.validar_firma_twilio(MagicMock(), [url], params, "firma-falsa")
+        sin = whatsapp_service.validar_firma_twilio(MagicMock(), [url], params, None)
+    assert ok is None
+    assert "inválida" in malo
+    assert "Falta la cabecera" in sin
+
+
+def test_enviar_en_modo_texto_con_twilio_usa_body_y_guarda_el_sid():
+    agenda = _agenda_pendiente()
+    servicio, db, _ = _servicio(agenda, _config(proveedor="twilio", modo_envio="texto"))
+    respuesta = MagicMock(status_code=201)
+    respuesta.json.return_value = {"sid": "SM123"}
+    with patch.object(whatsapp_service.requests, "request", return_value=respuesta) as llamada:
+        resultado = servicio.enviar_pendientes()
+    assert resultado["enviados"] == 1
+    assert agenda.whatsapp_mensaje_id == "SM123"
+    _, url = llamada.call_args.args[:2]
+    assert url.endswith("/Accounts/ACabc/Messages.json")
+    datos = llamada.call_args.kwargs["data"]
+    assert datos["From"] == "whatsapp:+14155238886"
+    assert datos["To"] == "whatsapp:+56911111111"
+    assert "C-1234-2026" in datos["Body"] and "ContentSid" not in datos
+
+
+def test_enviar_en_modo_texto_con_meta_manda_un_mensaje_de_texto():
+    agenda = _agenda_pendiente()
+    servicio, db, _ = _servicio(agenda, _config(modo_envio="texto", plantilla_nombre=None))
+    with patch.object(whatsapp_service.requests, "request", return_value=_respuesta_meta()) as llamada:
+        resultado = servicio.enviar_pendientes()
+    assert resultado["enviados"] == 1
+    cuerpo = llamada.call_args.kwargs["json"]
+    assert cuerpo["type"] == "text" and "C-1234-2026" in cuerpo["text"]["body"]

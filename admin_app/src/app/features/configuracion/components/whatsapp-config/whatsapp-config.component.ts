@@ -37,6 +37,76 @@ import { ConfiguracionWhatsapp, ConfiguracionWhatsappUpdate } from '@core/models
             <hr class="border-neutral-200" />
 
             <div>
+              <label class="form-label" for="proveedor">Proveedor de WhatsApp</label>
+              <select id="proveedor" class="form-input" [(ngModel)]="modelo.proveedor">
+                <option value="meta">Meta (WhatsApp Cloud API)</option>
+                <option value="twilio">Twilio</option>
+              </select>
+              <p class="text-xs text-neutral-400 mt-1">
+                Se pueden dejar ambos configurados y alternar con este selector.
+              </p>
+            </div>
+
+            @if (modelo.proveedor === 'twilio') {
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label class="form-label">Account SID <span class="text-danger-600">*</span></label>
+                <input type="text" class="form-input" [(ngModel)]="modelo.twilio_account_sid"
+                       placeholder="AC..." autocomplete="off" />
+              </div>
+              <div>
+                <label class="form-label">
+                  Auth Token <span class="text-danger-600">*</span>
+                  @if (tieneTwilioToken()) {
+                    <span class="text-xs font-normal text-accent-600">(hay uno guardado)</span>
+                  }
+                </label>
+                <input type="password" class="form-input" [(ngModel)]="modelo.twilio_auth_token"
+                       [placeholder]="tieneTwilioToken() ? 'Dejar vacío para no cambiarlo' : 'Auth Token de la cuenta'"
+                       autocomplete="new-password" />
+              </div>
+              <div>
+                <label class="form-label">Número de WhatsApp emisor <span class="text-danger-600">*</span></label>
+                <input type="text" class="form-input" [(ngModel)]="modelo.twilio_numero_whatsapp"
+                       placeholder="+14155238886" autocomplete="off" />
+                <p class="text-xs text-neutral-400 mt-1">
+                  Con o sin el prefijo <code>whatsapp:</code>. En el sandbox de Twilio, el número del sandbox.
+                </p>
+              </div>
+              @if (modelo.modo_envio !== 'texto') {
+              <div>
+                <label class="form-label">Content SID de la plantilla <span class="text-danger-600">*</span></label>
+                <input type="text" class="form-input" [(ngModel)]="modelo.plantilla_content_sid"
+                       placeholder="HX..." autocomplete="off" />
+              </div>
+              }
+            </div>
+            <div class="rounded-lg bg-neutral-50 border border-neutral-200 p-4 space-y-3">
+              <p class="text-sm font-medium text-neutral-800">Webhook en la consola de Twilio</p>
+              <div>
+                <label class="form-label">URL para «When a message comes in»</label>
+                <input type="text" class="form-input" [value]="urlWebhookTwilio()" readonly />
+                <p class="text-xs text-neutral-400 mt-1">
+                  Es independiente del webhook de Meta. Recibe las respuestas de los botones
+                  («Resuelto» / postergar) de las plantillas de Twilio.
+                </p>
+              </div>
+              <label class="flex items-start gap-3 cursor-pointer">
+                <input type="checkbox" class="mt-1" [(ngModel)]="modelo.validar_firma_webhook" />
+                <span>
+                  <span class="font-medium text-neutral-800">Validar la firma de los callbacks</span>
+                  <span class="block text-sm text-neutral-500">
+                    Solo se aceptan los requests firmados por Twilio (<code>X-Twilio-Signature</code>,
+                    calculada con el Auth Token). Si la firma falla detrás de un proxy, revise que
+                    <code>PUBLIC_BASE_URL</code> sea la URL que Twilio tiene configurada.
+                  </span>
+                </span>
+              </label>
+            </div>
+            }
+
+            @if (modelo.proveedor === 'meta') {
+            <div>
               <label class="form-label">
                 Token de acceso <span class="text-danger-600">*</span>
                 @if (tieneToken()) {
@@ -63,6 +133,7 @@ import { ConfiguracionWhatsapp, ConfiguracionWhatsappUpdate } from '@core/models
                        placeholder="v21.0" autocomplete="off" />
               </div>
             </div>
+            }
 
             <hr class="border-neutral-200" />
 
@@ -74,15 +145,15 @@ import { ConfiguracionWhatsapp, ConfiguracionWhatsappUpdate } from '@core/models
               </select>
               @if (modelo.modo_envio === 'texto') {
                 <div class="alert-warning mt-2 text-sm">
-                  Use «Solo texto» mientras las plantillas no estén habilitadas. Meta solo entrega
-                  texto libre a quien escribió a este número en las últimas 24 horas; a los demás
+                  Use «Solo texto» mientras las plantillas no estén habilitadas. WhatsApp solo entrega
+                  texto libre a quien escribió a este número en las últimas 24 horas (en el sandbox de Twilio, a quien se unió con el código); a los demás
                   el envío se rechaza y queda el error en el recordatorio. Este modo no lleva
                   botones, así que no se puede responder «Resuelto» ni postergar desde WhatsApp.
                 </div>
               }
             </div>
 
-            @if (modelo.modo_envio !== 'texto') {
+            @if (modelo.proveedor === 'meta' && modelo.modo_envio !== 'texto') {
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label class="form-label">Nombre de la plantilla aprobada <span class="text-danger-600">*</span></label>
@@ -113,6 +184,7 @@ import { ConfiguracionWhatsapp, ConfiguracionWhatsappUpdate } from '@core/models
             </div>
             }
 
+            @if (modelo.proveedor === 'meta') {
             <hr class="border-neutral-200" />
 
             <div class="rounded-lg bg-neutral-50 border border-neutral-200 p-4 space-y-3">
@@ -159,6 +231,7 @@ import { ConfiguracionWhatsapp, ConfiguracionWhatsappUpdate } from '@core/models
                 </span>
               </label>
             </div>
+            }
 
             @if (mensaje()) {
               <div [class]="mensajeEsError() ? 'alert-danger' : 'alert-info'">{{ mensaje() }}</div>
@@ -190,6 +263,11 @@ export class WhatsappConfigComponent implements OnInit {
     meta_phone_number_id: '',
     meta_version_api: 'v21.0',
     modo_envio: 'plantilla',
+    proveedor: 'meta',
+    twilio_account_sid: '',
+    twilio_auth_token: '',
+    twilio_numero_whatsapp: '',
+    plantilla_content_sid: '',
     plantilla_nombre: '',
     plantilla_idioma: 'es',
     plantilla_botones: '',
@@ -202,7 +280,9 @@ export class WhatsappConfigComponent implements OnInit {
   tieneToken = signal(false);
   tieneVerifyToken = signal(false);
   tieneAppSecret = signal(false);
+  tieneTwilioToken = signal(false);
   urlWebhook = signal('');
+  urlWebhookTwilio = signal('');
   mensaje = signal('');
   mensajeEsError = signal(false);
 
@@ -220,6 +300,11 @@ export class WhatsappConfigComponent implements OnInit {
           meta_phone_number_id: config.meta_phone_number_id ?? '',
           meta_version_api: config.meta_version_api ?? 'v21.0',
           modo_envio: config.modo_envio ?? 'plantilla',
+          proveedor: config.proveedor ?? 'meta',
+          twilio_account_sid: config.twilio_account_sid ?? '',
+          twilio_auth_token: '',
+          twilio_numero_whatsapp: config.twilio_numero_whatsapp ?? '',
+          plantilla_content_sid: config.plantilla_content_sid ?? '',
           plantilla_nombre: config.plantilla_nombre ?? '',
           plantilla_idioma: config.plantilla_idioma ?? 'es',
           plantilla_botones: config.plantilla_botones ?? '',
@@ -239,7 +324,9 @@ export class WhatsappConfigComponent implements OnInit {
     this.tieneToken.set(config.tiene_token);
     this.tieneVerifyToken.set(config.tiene_verify_token);
     this.tieneAppSecret.set(config.tiene_app_secret);
+    this.tieneTwilioToken.set(config.tiene_twilio_token);
     this.urlWebhook.set(config.url_webhook);
+    this.urlWebhookTwilio.set(config.url_webhook_twilio);
   }
 
   private payload(): ConfiguracionWhatsappUpdate {
@@ -248,14 +335,26 @@ export class WhatsappConfigComponent implements OnInit {
       meta_token: this.modelo.meta_token || null,
       meta_verify_token: this.modelo.meta_verify_token || null,
       meta_app_secret: this.modelo.meta_app_secret || null,
+      twilio_auth_token: this.modelo.twilio_auth_token || null,
     };
   }
 
   private validar(): string | null {
     if (this.modelo.activo) {
-      if (!this.modelo.meta_token && !this.tieneToken()) return 'Indique el token de acceso de Meta';
-      if (!this.modelo.meta_phone_number_id) return 'Indique el Phone Number ID';
-      if (this.modelo.modo_envio === 'plantilla' && !this.modelo.plantilla_nombre) return 'Indique el nombre de la plantilla para activar el envío';
+      if (this.modelo.proveedor === 'twilio') {
+        if (!this.modelo.twilio_account_sid) return 'Indique el Account SID de Twilio';
+        if (!this.modelo.twilio_auth_token && !this.tieneTwilioToken()) return 'Indique el Auth Token de Twilio';
+        if (!this.modelo.twilio_numero_whatsapp) return 'Indique el número de WhatsApp emisor de Twilio';
+        if (this.modelo.modo_envio === 'plantilla' && !this.modelo.plantilla_content_sid) {
+          return 'Indique el Content SID de la plantilla para activar el envío';
+        }
+      } else {
+        if (!this.modelo.meta_token && !this.tieneToken()) return 'Indique el token de acceso de Meta';
+        if (!this.modelo.meta_phone_number_id) return 'Indique el Phone Number ID';
+        if (this.modelo.modo_envio === 'plantilla' && !this.modelo.plantilla_nombre) {
+          return 'Indique el nombre de la plantilla para activar el envío';
+        }
+      }
     }
     const botones = (this.modelo.plantilla_botones ?? '').trim();
     if (botones && !/^\d+(\s*,\s*\d+)*$/.test(botones)) {
@@ -284,6 +383,7 @@ export class WhatsappConfigComponent implements OnInit {
         this.modelo.meta_token = '';
         this.modelo.meta_verify_token = '';
         this.modelo.meta_app_secret = '';
+        this.modelo.twilio_auth_token = '';
         this.notification.success('Configuración guardada');
       },
       error: (err) => {

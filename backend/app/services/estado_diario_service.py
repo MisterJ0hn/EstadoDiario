@@ -483,7 +483,8 @@ class EstadoDiarioService:
         return {"exito": True, "total": len(data), "agendas": data}
 
     def webhook_whatsapp(
-        self, mensaje_id: str, boton_texto: str, boton_payload: str, crudo: Optional[dict] = None
+        self, mensaje_id: str, boton_texto: str, boton_payload: str, crudo: Optional[dict] = None,
+        canal: str = "request-wa",
     ):
         """Respuesta de botón de un recordatorio de WhatsApp (Cloud API de Meta).
 
@@ -505,7 +506,7 @@ class EstadoDiarioService:
         (por ejemplo, la base caída) propaga el error y devuelve 500.
         """
         log = self._create_log(
-            "request-wa",
+            canal,
             json.dumps(crudo or {"id": mensaje_id, "texto": boton_texto, "payload": boton_payload},
                        ensure_ascii=False, default=str),
         )

@@ -28,6 +28,19 @@ class ConfiguracionWhatsapp(BaseMaestra):
 
     activo: Mapped[bool] = mapped_column(Boolean, default=False)
 
+    # Quién entrega los mensajes: 'meta' (Cloud API) o 'twilio'. Cada uno tiene
+    # sus propias credenciales abajo; se puede dejar ambas cargadas y alternar.
+    proveedor: Mapped[str] = mapped_column(String(10), default="meta", server_default="meta")
+
+    # ── Twilio ──
+    twilio_account_sid: Mapped[Optional[str]] = mapped_column(String(64))
+    # Auth Token de la cuenta. Cifrado.
+    twilio_auth_token_cifrado: Mapped[Optional[str]] = mapped_column(Text)
+    # Número emisor, con o sin el prefijo: "+14155238886" o "whatsapp:+14155238886".
+    twilio_numero_whatsapp: Mapped[Optional[str]] = mapped_column(String(40))
+    # Content SID (HX...) de la plantilla aprobada; solo para el modo plantilla.
+    plantilla_content_sid: Mapped[Optional[str]] = mapped_column(String(64))
+
     # ── WhatsApp Cloud API de Meta ──
     # Token de acceso (de usuario del sistema, permanente). Cifrado.
     meta_token_cifrado: Mapped[Optional[str]] = mapped_column(Text)
