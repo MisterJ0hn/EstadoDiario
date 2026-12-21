@@ -142,11 +142,19 @@ class MetaWhatsappClient:
         """Lee el número emisor (no envía nada). Devuelve cómo se ve en Meta."""
         datos = self._llamar(
             "GET", self.phone_number_id,
-            params={"fields": "display_phone_number,verified_name,quality_rating"},
+            params={"fields": "display_phone_number,verified_name,quality_rating,name_status,status"},
         )
         numero = datos.get("display_phone_number") or self.phone_number_id
         nombre = datos.get("verified_name")
-        return f"{numero} ({nombre})" if nombre else str(numero)
+        texto = f"{numero} ({nombre})" if nombre else str(numero)
+        # Un número puede estar CONECTADO y aun así no poder enviar: sin el nombre
+        # para mostrar aprobado Meta rechaza todo con el error 131037.
+        estado_nombre = datos.get("name_status")
+        if estado_nombre:
+            texto += f" · estado del nombre: {estado_nombre}"
+        if datos.get("status"):
+            texto += f" · conexión: {datos['status']}"
+        return texto
 
     def enviar_texto(self, *, telefono: str, texto: str) -> str:
         """Envía un mensaje de texto libre y devuelve el id del mensaje (`wamid...`).
