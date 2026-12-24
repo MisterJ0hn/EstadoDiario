@@ -167,8 +167,9 @@ import { ConfiguracionWhatsapp, ConfiguracionWhatsappUpdate } from '@core/models
               </div>
             </div>
             <p class="text-xs text-neutral-400 -mt-3">
-              La plantilla lleva 3 variables en el cuerpo: <code>{{ '{{1}}' }}</code> rol,
-              <code>{{ '{{2}}' }}</code> detalle y <code>{{ '{{3}}' }}</code> id del movimiento.
+              La plantilla de Meta lleva 2 variables en el cuerpo: <code>{{ '{{1}}' }}</code> rol
+              y <code>{{ '{{2}}' }}</code> detalle. La de Twilio recibe además
+              <code>{{ '{{3}}' }}</code>, el id del movimiento.
             </p>
 
             <div>

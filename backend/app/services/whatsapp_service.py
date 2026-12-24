@@ -385,7 +385,9 @@ class WhatsappService:
                     mensaje_id = cliente_meta.enviar_plantilla(
                         telefono=agenda.whatsapp_telefono,
                         content_sid=config.plantilla_content_sid.strip(),
-                        variables=self._variables_plantilla(agenda, movimiento),
+                        # Solo Twilio lleva el id: su plantilla usa {{3}} como
+                        # id del botón, y el webhook exige un payload numérico.
+                        variables=[*self._variables_plantilla(agenda, movimiento), str(movimiento.id)],
                     )
                 else:
                     mensaje_id = cliente_meta.enviar_plantilla(
@@ -444,7 +446,7 @@ class WhatsappService:
 
     @staticmethod
     def _texto_recordatorio(agenda: EstadoDiarioAgenda, movimiento) -> str:
-        # Mismos datos que las 3 variables de la plantilla, en texto libre.
+        # Los datos de la plantilla y el número de movimiento, en texto libre.
         return (
             "Recordatorio de Estado Diario\n"
             f"Rol: {_limpiar_variable(str(movimiento.rol or ''))}\n"
@@ -454,10 +456,10 @@ class WhatsappService:
 
     @staticmethod
     def _variables_plantilla(agenda: EstadoDiarioAgenda, movimiento) -> list[str]:
-        # Mismo contrato de la plantilla anterior: 3 variables, rol / detalle / id.
+        # Las variables del cuerpo: rol / detalle. En Meta el payload de los
+        # botones va aparte, al enviar (`ConfiguracionWhatsapp.plantilla_botones`).
         return [
             _limpiar_variable(str(movimiento.rol or "")),
             _limpiar_variable(str(agenda.detalle or "")),
-            _limpiar_variable(str(movimiento.id)),
         ]
 

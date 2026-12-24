@@ -61,7 +61,7 @@ class ConfiguracionWhatsapp(BaseMaestra):
     modo_envio: Mapped[str] = mapped_column(String(10), default="plantilla", server_default="plantilla")
 
     # Plantilla aprobada en Meta (requerida para mensajes que inicia la empresa).
-    # Se envía por nombre e idioma, con 3 variables: rol, detalle e id del movimiento.
+    # Se envía por nombre e idioma, con 2 variables en el cuerpo: rol y detalle.
     plantilla_nombre: Mapped[Optional[str]] = mapped_column(String(100))
     plantilla_idioma: Mapped[Optional[str]] = mapped_column(String(10), default="es")
     # Payload de cada botón de respuesta rápida de la plantilla, en orden y separados

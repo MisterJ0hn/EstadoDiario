@@ -258,8 +258,9 @@ llegaron a su fecha/hora de envío:
 
 Requiere una app de Meta con WhatsApp Business (Cloud API), un token de acceso
 permanente, el Phone Number ID y una plantilla ya aprobada, pegados en
-**Administración → WhatsApp**. La plantilla lleva 3 variables en el cuerpo
-(`{{1}}` rol, `{{2}}` detalle, `{{3}}` id del movimiento) y, si se quieren
+**Administración → WhatsApp**. La plantilla de Meta lleva 2 variables en el cuerpo
+(`{{1}}` rol, `{{2}}` detalle; la de Twilio recibe además `{{3}}`, el id del
+movimiento, para el id del botón) y, si se quieren
 respuestas, botones de respuesta rápida: uno llamado «Resuelto» y los demás para
 postergar. En esa misma pantalla se indica el payload (minutos) de cada botón.
 

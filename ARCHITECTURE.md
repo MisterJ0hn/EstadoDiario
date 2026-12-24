@@ -947,8 +947,9 @@ verificación** y se suscribe el campo `messages`.
   botón y en el orden de la plantilla).
 
 **Envío.** `POST https://graph.facebook.com/{versión}/{phone_number_id}/messages`
-con una plantilla aprobada: cuerpo con 3 variables (rol, detalle, id del
-movimiento) y un componente `quick_reply` por botón. Las variables no pueden
+con una plantilla aprobada: cuerpo con 2 variables (rol, detalle) y un
+componente `quick_reply` por botón. En Twilio se manda además `{{3}}`, el id del
+movimiento, que su plantilla usa como id del botón. Las variables no pueden
 traer saltos de línea ni estar vacías (se normalizan). Un error de Meta queda en
 `estado_diario_agenda.mensaje_error` y el recordatorio sigue sin enviarse.
 

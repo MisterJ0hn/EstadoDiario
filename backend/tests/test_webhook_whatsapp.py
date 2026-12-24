@@ -116,8 +116,8 @@ def test_el_envio_arma_la_plantilla_con_variables_y_payload_de_los_botones():
     assert plantilla["language"] == {"code": "es"}
 
     cuerpo_msg, *botones = plantilla["components"]
-    # rol / detalle (sin saltos de línea, que Meta rechaza) / id del movimiento
-    assert [p["text"] for p in cuerpo_msg["parameters"]] == ["C-1234-2026", "revisar el escrito", "99"]
+    # rol / detalle (sin saltos de línea, que Meta rechaza)
+    assert [p["text"] for p in cuerpo_msg["parameters"]] == ["C-1234-2026", "revisar el escrito"]
     assert [(b["index"], b["parameters"][0]["payload"]) for b in botones] == [
         ("0", "0"), ("1", "60"), ("2", "1440"),
     ]
@@ -611,6 +611,20 @@ def test_enviar_en_modo_texto_con_twilio_usa_body_y_guarda_el_sid():
     assert datos["From"] == "whatsapp:+14155238886"
     assert datos["To"] == "whatsapp:+56911111111"
     assert "C-1234-2026" in datos["Body"] and "ContentSid" not in datos
+
+
+def test_enviar_plantilla_con_twilio_manda_el_id_como_tercera_variable():
+    agenda = _agenda_pendiente()
+    servicio, _, _ = _servicio(agenda, _config(proveedor="twilio"))
+    respuesta = MagicMock(status_code=201)
+    respuesta.json.return_value = {"sid": "SM123"}
+    with patch.object(whatsapp_service.requests, "request", return_value=respuesta) as llamada:
+        servicio.enviar_pendientes()
+    datos = llamada.call_args.kwargs["data"]
+    assert datos["ContentSid"] == "HXabc"
+    assert json.loads(datos["ContentVariables"]) == {
+        "1": "C-1234-2026", "2": "revisar el escrito", "3": "99",
+    }
 
 
 def test_enviar_en_modo_texto_con_meta_manda_un_mensaje_de_texto():
