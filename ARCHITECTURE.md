@@ -904,6 +904,7 @@ configurar la casilla son de la plataforma.
 | GET    | /api/v1/estado-diario/request-wa            | Verificación webhook Meta    |
 | POST   | /api/v1/estado-diario/request-wa            | Webhook WhatsApp (público)   |
 | POST   | /api/v1/causas/pjud/callback                | Callback api-pjud (público)  |
+| GET    | /api/v1/causas/cortes/pjud/por-ingreso      | Causa de Apelaciones de la cartera por número de ingreso y corte (botón "Detalle PJUD" del estado diario de Corte) |
 
 `/causas/pjud/callback` lo llama api-pjud al terminar un `sincronizar_*` (la URL
 va en `callback_url`, armada con `PUBLIC_BASE_URL`). Body `{"exito": true,

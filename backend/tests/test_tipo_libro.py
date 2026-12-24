@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import pytest
 
 from app.services.cartera_sync_service import tipo_libro_de
@@ -112,3 +114,48 @@ def test_filtro_roles_en_cortes(db):
     # Rol + era, en cualquier corte y libro; el rol no calza por prefijo (16200).
     assert len(buscar("1620-2026")) == 3
     assert buscar("1620-2026|c.a. de temuco") == [("Civil", "C.A. de Temuco")]
+
+
+# ── Fila del estado diario → causa de la cartera ──────────
+
+
+def _apelacion(db, rol, libro, corte="C.A. de Santiago", **extra):
+    c = CausaCorte(estado_diario_origen_id=2, tipo="apelaciones", rol=rol, era="2026",
+                   tipo_libro=libro, corte=corte, **extra)
+    db.add(c)
+    db.flush()
+    return c
+
+
+@pytest.fixture
+def cartera(db, monkeypatch):
+    db.add(EstadoDiarioOrigen(id=2, tipo="causas"))
+    db.flush()
+    monkeypatch.setattr(
+        "app.repositories.causa_corte_repository.origenes_cartera_ids", lambda _db: [2]
+    )
+    return db
+
+
+def test_por_ingreso_distingue_libro_y_corte(cartera):
+    civil = _apelacion(cartera, "1620", "Civil")
+    proteccion = _apelacion(cartera, "1620", "Protección")
+    temuco = _apelacion(cartera, "1620", "Civil", corte="C.A. de Temuco")
+    buscar = CausaCorteRepository(cartera).find_apelaciones_por_ingreso
+
+    assert buscar("Civil-1620-2026", "C.A. de Santiago") is civil
+    assert buscar("Civil-1620-2026", "C.A. DE TEMUCO") is temuco
+    # Libro con tilde, y en mayúsculas.
+    assert buscar("Protección-1620-2026", "C.A. de Santiago") is proteccion
+    assert buscar("PROTECCIÓN - 1620 - 2026", "C.A. de Santiago") is proteccion
+    # Número sin libro: manda el `tipo_libro` de la fila.
+    assert buscar("1620-2026", "C.A. de Santiago", "Protección") is proteccion
+    assert buscar("Laboral-1620-2026", "C.A. de Santiago") is None
+    assert buscar("no es un rol", "C.A. de Santiago") is None
+
+
+def test_por_ingreso_prefiere_la_causa_activa(cartera):
+    _apelacion(cartera, "7", "Civil", retirada_en=datetime(2026, 1, 1))
+    activa = _apelacion(cartera, "7", "Civil")
+    buscar = CausaCorteRepository(cartera).find_apelaciones_por_ingreso
+    assert buscar("Civil-7-2026", "C.A. de Santiago") is activa

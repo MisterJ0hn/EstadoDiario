@@ -34,8 +34,9 @@ def _claves_corte(modelo):
     )
 
 
-# `Civil-2786-2026` (o `2786-2026`, sin libro): lo que trae `numero_ingreso`.
-_NUMERO_INGRESO = re.compile(r"^\s*(?:([A-Za-z]+)\s*-\s*)?0*(\d+)\s*-\s*(\d{4})\s*$")
+# `Civil-2786-2026` (o `2786-2026`, sin libro): lo que trae `numero_ingreso`. El
+# libro puede llevar tildes o espacios ("Protección").
+_NUMERO_INGRESO = re.compile(r"^\s*(?:([^\W\d_][^\d-]*?)\s*-\s*)?0*(\d+)\s*-\s*(\d{4})\s*$")
 
 
 class CausaCorteRepository:
@@ -43,19 +44,22 @@ class CausaCorteRepository:
         self.db = db
 
     def find_apelaciones_por_ingreso(
-        self, numero_ingreso: str, corte: Optional[str]
+        self, numero_ingreso: str, corte: Optional[str], tipo_libro: Optional[str] = None
     ) -> Optional[CausaCorte]:
         """La causa de Corte de Apelaciones de la cartera VIGENTE que calza con el
         `numero_ingreso` del estado diario (`Civil-2786-2026`) y su corte. `None` si
-        el número no se entiende, no hay cartera o no calza ninguna.
+        el número no se entiende, no hay cartera o no calza ninguna. `tipo_libro` es
+        el de la fila, para cuando el número viene sin libro (`2786-2026`).
 
-        Es lo que usa la cola PJUD, que no guarda ids porque la cartera se reemplaza
-        con cada archivo."""
+        Lo usan la cola PJUD, que no guarda ids porque la cartera se reemplaza con
+        cada archivo, y el botón "Detalle PJUD" del estado diario de Corte. Si calza
+        una causa retirada de la cartera y otra activa, gana la activa."""
         m = _NUMERO_INGRESO.match(numero_ingreso or "")
         origenes = origenes_cartera_ids(self.db)
         if not m or not origenes:
             return None
         libro, rol, era = m.groups()
+        libro = libro or (tipo_libro or "").strip() or None
         condicion = condicion_roles_corte(CausaCorte, [(libro, rol, era, (corte or "").strip() or None)])
         return (
             self.db.query(CausaCorte)
@@ -64,7 +68,11 @@ class CausaCorteRepository:
                 CausaCorte.estado_diario_origen_id.in_(origenes),
                 condicion,
             )
-            .order_by(CausaCorte.estado_diario_origen_id.desc(), CausaCorte.id)
+            .order_by(
+                CausaCorte.retirada_en.isnot(None),
+                CausaCorte.estado_diario_origen_id.desc(),
+                CausaCorte.id,
+            )
             .first()
         )
 

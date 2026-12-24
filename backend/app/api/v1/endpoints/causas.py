@@ -68,6 +68,7 @@ from app.schemas.pjud import (
     PjudLaboralMovimientosResponse,
     PjudPenalMovimientosResponse,
     PjudMovimientosResponse,
+    PjudPorIngresoResponse,
     PjudPorRolResponse,
     PjudSincronizarResponse,
 )
@@ -291,6 +292,49 @@ def buscar_cortes(
     )
 
 
+def _estados_pjud_cortes(db_maestra, cliente_id, ids_apelaciones: list[int]) -> dict:
+    """{id: estado del botón "Detalle PJUD"} de causas de Corte de Apelaciones."""
+    if not settings.pjud_api_activo:
+        return {}
+    llamados = PjudLlamadoRepository(db_maestra).ultimos_por_causa(
+        cliente_id=cliente_id, causa_ids=ids_apelaciones, apelaciones=True,
+    )
+    sincronizaciones = _sincronizaciones_pjud(
+        db_maestra, cliente_id, ids_apelaciones, apelaciones=True
+    )
+    estados = {}
+    for causa_id in ids_apelaciones:
+        estado = SimpleNamespace(pjud_estado=None, pjud_fecha_sincronizacion=None)
+        _aplicar_estado_pjud(estado, llamados.get(causa_id), sincronizaciones.get(causa_id))
+        estados[causa_id] = estado
+    return estados
+
+
+def _corte_response(c: CausaCorte, estado_pjud=None) -> CausaCorteResponse:
+    return CausaCorteResponse(
+        id=c.id,
+        tipo=c.tipo,
+        rol=c.rol,
+        era=c.era,
+        tipo_libro=c.tipo_libro,
+        origen_rol=c.origen_rol,
+        origen_tribunal=c.origen_tribunal,
+        origen_causa_id=c.origen_causa_id,
+        corte=c.corte,
+        fecha_ingreso=c.fecha_ingreso,
+        ubicacion=c.ubicacion,
+        fecha_ubicacion=c.fecha_ubicacion,
+        caratulado=c.caratulado,
+        estado_procesal=c.estado_procesal,
+        institucion=c.institucion,
+        fecha_archivo=c.estado_diario_origen.fecha if c.estado_diario_origen else None,
+        pjud_estado=estado_pjud.pjud_estado if estado_pjud else None,
+        pjud_fecha_sincronizacion=(
+            estado_pjud.pjud_fecha_sincronizacion if estado_pjud else None
+        ),
+    )
+
+
 def _listar_cortes(
     tipo, busqueda, corte, fecha_desde, fecha_hasta, vigencia,
     roles, roles_origen, page, limit, db, tenant, db_maestra,
@@ -302,48 +346,14 @@ def _listar_cortes(
         vigencia=_vigencia(vigencia), roles=roles, roles_origen=roles_origen,
         page=page, limit=limit,
     )
-    estados_pjud = {}
-    if settings.pjud_api_activo:
-        ids_apelaciones = [c.id for c in items if c.tipo == "apelaciones"]
-        llamados = PjudLlamadoRepository(db_maestra).ultimos_por_causa(
-            cliente_id=tenant.cliente_id, causa_ids=ids_apelaciones, apelaciones=True,
-        )
-        sincronizaciones = _sincronizaciones_pjud(
-            db_maestra, tenant.cliente_id, ids_apelaciones, apelaciones=True
-        )
-        for causa_id in ids_apelaciones:
-            estado = SimpleNamespace(pjud_estado=None, pjud_fecha_sincronizacion=None)
-            _aplicar_estado_pjud(estado, llamados.get(causa_id), sincronizaciones.get(causa_id))
-            estados_pjud[causa_id] = estado
+    estados_pjud = _estados_pjud_cortes(
+        db_maestra, tenant.cliente_id, [c.id for c in items if c.tipo == "apelaciones"]
+    )
     return CausaCorteListResponse(
         total=total,
         page=pagina,
         total_pages=total_pages,
-        cortes=[
-            CausaCorteResponse(
-                id=c.id,
-                tipo=c.tipo,
-                rol=c.rol,
-                era=c.era,
-                tipo_libro=c.tipo_libro,
-                origen_rol=c.origen_rol,
-                origen_tribunal=c.origen_tribunal,
-                origen_causa_id=c.origen_causa_id,
-                corte=c.corte,
-                fecha_ingreso=c.fecha_ingreso,
-                ubicacion=c.ubicacion,
-                fecha_ubicacion=c.fecha_ubicacion,
-                caratulado=c.caratulado,
-                estado_procesal=c.estado_procesal,
-                institucion=c.institucion,
-                fecha_archivo=c.estado_diario_origen.fecha if c.estado_diario_origen else None,
-                pjud_estado=estados_pjud[c.id].pjud_estado if c.id in estados_pjud else None,
-                pjud_fecha_sincronizacion=(
-                    estados_pjud[c.id].pjud_fecha_sincronizacion if c.id in estados_pjud else None
-                ),
-            )
-            for c in items
-        ],
+        cortes=[_corte_response(c, estados_pjud.get(c.id)) for c in items],
         cortes_disponibles=repo.listar_cortes(),
         conteo_por_tipo=repo.contar_por_tipo_filtrado(
             busqueda=busqueda, corte=corte,
@@ -642,6 +652,36 @@ def pjud_por_rol(
             _sincronizaciones_pjud(db_maestra, tenant.cliente_id, [causa.id]).get(causa.id),
         )
     return PjudPorRolResponse(causa=respuesta)
+
+
+@router.get(
+    "/cortes/pjud/por-ingreso",
+    response_model=PjudPorIngresoResponse,
+    summary="Resuelve la causa de Corte de Apelaciones de la cartera por número de ingreso y corte",
+)
+def pjud_por_ingreso(
+    numero_ingreso: str = Query(..., description="Ej. `Civil-2786-2026`"),
+    corte: str = Query(..., min_length=1, description="Ej. `C.A. de Santiago`"),
+    tipo_libro: str | None = Query(None, description="Libro, si el número no lo trae"),
+    db: Session = Depends(get_db_tenant),
+    db_maestra: Session = Depends(get_db_maestra),
+    tenant: TenantContexto = Depends(get_tenant_actual),
+    current_user: Usuario = Depends(get_usuario_actual),
+):
+    """Lo mismo que `/pjud/por-rol` para el estado diario de Corte, que no
+    conoce el id de la causa en la cartera. `causa: null` si no calza ninguna
+    vigente: ahí la pantalla no muestra el botón."""
+    if not _pjud_habilitado(db_maestra, tenant):
+        return PjudPorIngresoResponse(causa=None)
+
+    causa = CausaCorteRepository(db).find_apelaciones_por_ingreso(
+        numero_ingreso, corte, tipo_libro
+    )
+    if causa is None or causa.retirada_en is not None:
+        return PjudPorIngresoResponse(causa=None)
+
+    estados = _estados_pjud_cortes(db_maestra, tenant.cliente_id, [causa.id])
+    return PjudPorIngresoResponse(causa=_corte_response(causa, estados.get(causa.id)))
 
 
 @router.get(

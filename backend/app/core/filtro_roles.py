@@ -236,7 +236,8 @@ def condicion_roles_corte(modelo, roles: list[RolCorteFiltro] | None):
             func.trim(modelo.era) == era,
         ]
         if libro:
-            partes.append(_norm(modelo.tipo_libro) == libro.upper())
+            # Sin tildes, como la corte: el libro puede ser "Protección".
+            partes.append(norm_corte_sql(modelo.tipo_libro) == norm_corte(libro))
         if corte:
             partes.append(norm_corte_sql(modelo.corte) == norm_corte(corte))
         condiciones.append(and_(*partes))

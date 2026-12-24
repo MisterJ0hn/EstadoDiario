@@ -2,12 +2,16 @@ import { Component, OnInit, inject, signal, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
+import { CausaCorte } from '@core/models/causa.model';
 import { Corte, TipoCorte, FechaInicialResponse } from '@core/models/estado-diario.model';
 import {
   ChipFiltro,
   FiltrosPanelComponent,
 } from '@shared/components/filtros-panel/filtros-panel.component';
 import { etiquetaFecha, fmtFechaChip } from '@shared/fecha-estado-diario';
+import { PjudBotonComponent } from '@features/causas/components/pjud-boton/pjud-boton.component';
+import { PjudApelacionesModalComponent } from '@features/causas/components/pjud-apelaciones-modal/pjud-apelaciones-modal.component';
+import { CausaService } from '@features/causas/services/causa.service';
 import { EstadoDiarioService } from '../../services/estado-diario.service';
 
 /**
@@ -28,7 +32,13 @@ import { EstadoDiarioService } from '../../services/estado-diario.service';
 @Component({
   selector: 'app-cortes-list',
   standalone: true,
-  imports: [CommonModule, FormsModule, FiltrosPanelComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    FiltrosPanelComponent,
+    PjudBotonComponent,
+    PjudApelacionesModalComponent,
+  ],
   template: `
     <div class="space-y-6">
       <div>
@@ -141,6 +151,9 @@ import { EstadoDiarioService } from '../../services/estado-diario.service';
                     <th>FechaUbicación</th>
                     <th>Corte</th>
                     <th>TipoRecurso</th>
+                    @if (pjudDisponible()) {
+                      <th>PJUD</th>
+                    }
                   </tr>
                 </thead>
                 <tbody>
@@ -153,6 +166,17 @@ import { EstadoDiarioService } from '../../services/estado-diario.service';
                       <td class="whitespace-nowrap">{{ fecha(c.fecha_ubicacion) }}</td>
                       <td>{{ c.corte || '-' }}</td>
                       <td>{{ c.tipo_recurso || '-' }}</td>
+                      @if (pjudDisponible()) {
+                        <td class="text-center">
+                          <!-- Solo Apelaciones que calcen con una causa de la cartera. -->
+                          @if (pjudCausas()[c.id]; as causa) {
+                            <app-pjud-boton [corte]="causa" (abrir)="pjudModal.set(causa)"
+                                            (estadoPjud)="onEstadoPjud($event)" />
+                          } @else {
+                            <span>-</span>
+                          }
+                        </td>
+                      }
                     </tr>
                   }
                 </tbody>
@@ -188,10 +212,14 @@ import { EstadoDiarioService } from '../../services/estado-diario.service';
         </div>
       </div>
     </div>
+
+    <app-pjud-apelaciones-modal [causa]="pjudModal()" (cerrado)="pjudModal.set(null)"
+                                (estadoPjud)="onEstadoPjud($event)" />
   `,
 })
 export class CortesListComponent implements OnInit {
   private service = inject(EstadoDiarioService);
+  private causaService = inject(CausaService);
 
   readonly opciones: { valor: TipoCorte | ''; etiqueta: string }[] = [
     { valor: '', etiqueta: 'Todas' },
@@ -200,6 +228,13 @@ export class CortesListComponent implements OnInit {
   ];
 
   cortes = signal<Corte[]>([]);
+  /** Si la consulta al PJUD está habilitada; sin esto no se muestra la columna. */
+  pjudDisponible = signal(false);
+  /** Por id de fila, la causa de la cartera que le corresponde (la que se
+   *  consulta al PJUD); sin entrada o null = no calza ninguna, sin botón. */
+  pjudCausas = signal<Record<number, CausaCorte | null>>({});
+  /** La causa cuyo detalle PJUD está abierto; null = cerrado. */
+  pjudModal = signal<CausaCorte | null>(null);
   cortesDisponibles = signal<string[]>([]);
   total = signal(0);
   /** Contadores de las pestañas: bajo los filtros activos, salvo el tipo. */
@@ -224,6 +259,15 @@ export class CortesListComponent implements OnInit {
   private readonly porPagina = 50;
 
   ngOnInit(): void {
+    this.causaService.pjudDisponible().subscribe({
+      next: (res) => {
+        this.pjudDisponible.set(res.disponible);
+        // La lista pudo llegar antes que esta respuesta.
+        this.resolverPjud();
+      },
+      // Si falla la consulta simplemente no se ofrece el botón.
+      error: () => this.pjudDisponible.set(false),
+    });
     // Mismo día por defecto que las otras pantallas de estado diario, y por el
     // mismo motivo: lo que se revisa es el día anterior. Se pide antes de la
     // primera consulta para no traer todo el histórico y reemplazarlo enseguida.
@@ -259,6 +303,8 @@ export class CortesListComponent implements OnInit {
       .subscribe({
         next: (res) => {
           this.cortes.set(res.cortes);
+          this.pjudCausas.set({});
+          this.resolverPjud();
           this.total.set(res.total);
           this.pagina.set(res.page);
           this.totalPaginas.set(res.total_pages);
@@ -271,6 +317,31 @@ export class CortesListComponent implements OnInit {
           this.error.set('No se pudieron cargar las causas de corte.');
         },
       });
+  }
+
+  /** Busca, para cada fila de Apelaciones de la página, su causa en la cartera:
+   *  el estado diario no trae ese id y es el que pide el detalle PJUD. */
+  private resolverPjud(): void {
+    if (!this.pjudDisponible()) return;
+    for (const c of this.cortes()) {
+      if (c.tipo !== 'apelaciones' || !c.numero_ingreso || !c.corte) continue;
+      this.causaService.pjudPorIngreso(c.numero_ingreso, c.corte, c.tipo_libro).subscribe({
+        next: (res) => this.pjudCausas.update((map) => ({ ...map, [c.id]: res.causa })),
+        error: () => this.pjudCausas.update((map) => ({ ...map, [c.id]: null })),
+      });
+    }
+  }
+
+  /** El botón o el modal avisan que cambió el estado de sincronización: se anota
+   *  en todas las filas de esa causa (puede venir en varios estados diarios). */
+  onEstadoPjud(e: { causaId: number; estado: string }): void {
+    this.pjudCausas.update((map) =>
+      Object.fromEntries(
+        Object.entries(map).map(([id, causa]): [string, CausaCorte | null] =>
+          causa?.id === e.causaId ? [id, { ...causa, pjud_estado: e.estado }] : [id, causa],
+        ),
+      ),
+    );
   }
 
   onFiltrar(): void {

@@ -14,6 +14,7 @@ import {
   PjudFamiliaMovimientosResponse,
   PjudLaboralMovimientosResponse,
   PjudMovimientosResponse,
+  PjudPorIngresoResponse,
   PjudPorRolResponse,
 } from '@core/models/causa.model';
 
@@ -91,6 +92,18 @@ export class CausaService {
   pjudPorRol(rol: string, tribunal: string): Observable<PjudPorRolResponse> {
     const params = new HttpParams().set('rol', rol).set('tribunal', tribunal);
     return this.http.get<PjudPorRolResponse>(`${this.apiUrl}/pjud/por-rol`, { params });
+  }
+
+  /** Lo mismo para Corte de Apelaciones: resuelve la causa de la cartera por
+   *  número de ingreso ("Civil-2786-2026") y corte. */
+  pjudPorIngreso(
+    numeroIngreso: string,
+    corte: string,
+    tipoLibro?: string | null,
+  ): Observable<PjudPorIngresoResponse> {
+    let params = new HttpParams().set('numero_ingreso', numeroIngreso).set('corte', corte);
+    if (tipoLibro) params = params.set('tipo_libro', tipoLibro);
+    return this.http.get<PjudPorIngresoResponse>(`${this.apiUrl}/cortes/pjud/por-ingreso`, { params });
   }
 
   /** Detalle EN VIVO de una causa Civil, consultado directo al PJUD.

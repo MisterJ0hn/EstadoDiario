@@ -347,6 +347,12 @@ export interface PjudPorRolResponse {
   causa: Causa | null;
 }
 
+/** Lo mismo para Corte de Apelaciones, por número de ingreso y corte: lo usa el
+ *  estado diario de Corte. `causa: null` = no calza ninguna de la cartera. */
+export interface PjudPorIngresoResponse {
+  causa: CausaCorte | null;
+}
+
 /**
  * Detalle EN VIVO de una causa de **Familia** (api-pjud). Comparte con Civil la
  * cabecera y el manejo de documentos, pero la sección de trámites se llama

@@ -17,7 +17,7 @@ from typing import Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.causa import CausaResponse
+from app.schemas.causa import CausaCorteResponse, CausaResponse
 
 
 class PjudCallbackRequest(BaseModel):
@@ -885,6 +885,14 @@ class PjudPorRolResponse(BaseModel):
     la API del PJUD."""
 
     causa: CausaResponse | None = None
+
+
+class PjudPorIngresoResponse(BaseModel):
+    """Lo mismo que `PjudPorRolResponse` para Corte de Apelaciones: resuelve la
+    causa de corte de la cartera por número de ingreso y corte, para el estado
+    diario de Corte. `null` si no calza ninguna."""
+
+    causa: CausaCorteResponse | None = None
 
 
 class PjudSincronizarResponse(BaseModel):
