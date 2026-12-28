@@ -22,6 +22,29 @@ logger = logging.getLogger(__name__)
 # Usuario propio de un cliente de integración: solo se guarda como texto.
 _USUARIO_EXTERNO = re.compile(r"[\w .@+\-]{1,100}")
 
+# "5 min", "1 hora", "2 días"... dentro del texto de un botón de WhatsApp.
+_DURACION = re.compile(
+    r"\b(\d{1,4})\s*(m|mins?|minutos?|h|hrs?|horas?|d|d[ií]as?)\b", re.IGNORECASE
+)
+_MINUTOS_POR_UNIDAD = {"m": 1, "h": 60, "d": 1440}
+
+
+def _minutos_de_postergacion(boton_texto: str, boton_payload: str) -> Optional[int]:
+    """Cuántos minutos posterga un botón, o None si no hay forma de saberlo.
+
+    Manda el texto ("Recordar en 5 min"), que es lo que la persona leyó al
+    tocarlo. Cuando no se configuran payloads al enviar, Meta devuelve como
+    payload ese mismo texto. Si el texto no trae una duración ("Mañana"), se usa
+    el payload numérico.
+    """
+    minutos = sum(
+        int(cantidad) * _MINUTOS_POR_UNIDAD[unidad[0].lower()]
+        for cantidad, unidad in _DURACION.findall(boton_texto)
+    )
+    if minutos:
+        return minutos
+    return int(boton_payload) if boton_payload.isdigit() else None
+
 
 def _describir(ed: EstadoDiario) -> str:
     """Cómo se nombra un movimiento en la bitácora.
@@ -497,11 +520,11 @@ class EstadoDiarioService:
         El mensaje original se identifica por su id (`context.id` del callback),
         que calza con EstadoDiarioAgenda.whatsapp_mensaje_id guardado al enviarlo.
         El botón "Resuelto" marca el movimiento leído; cualquier otro botón
-        posterga, y su payload son los minutos de postergación (el payload se fija
-        al enviar la plantilla, ver `ConfiguracionWhatsapp.plantilla_botones`).
+        posterga los minutos que diga su texto o, si no dice ninguno, su payload
+        (ver `_minutos_de_postergacion`).
 
         Nunca lanza por datos que no calzan (mensaje desconocido, botón sin
-        payload): responde exito=true con el motivo, para que Meta no
+        duración): responde exito=true con el motivo, para que Meta no
         reintente indefinidamente algo que no va a cambiar. Solo un fallo real
         (por ejemplo, la base caída) propaga el error y devuelve 500.
         """
@@ -512,9 +535,6 @@ class EstadoDiarioService:
         )
 
         try:
-            if not boton_payload.isdigit():
-                return self._responder_webhook(log, "Sin payload numérico en el botón: nada que procesar")
-
             if not mensaje_id:
                 return self._responder_webhook(log, "Sin id del mensaje original: nada que procesar")
 
@@ -535,7 +555,12 @@ class EstadoDiarioService:
             if boton_texto.lower() == "resuelto":
                 mensaje = self._webhook_resolver(agenda, ed)
             else:
-                mensaje = self._webhook_postergar(agenda, ed, int(boton_payload))
+                minutos = _minutos_de_postergacion(boton_texto, boton_payload)
+                if minutos is None:
+                    return self._responder_webhook(
+                        log, f"El botón «{boton_texto}» no indica cuánto postergar: nada que procesar"
+                    )
+                mensaje = self._webhook_postergar(agenda, ed, minutos)
 
             return self._responder_webhook(log, mensaje)
         except Exception as e:

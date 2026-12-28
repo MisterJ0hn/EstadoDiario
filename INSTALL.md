@@ -262,7 +262,8 @@ permanente, el Phone Number ID y una plantilla ya aprobada, pegados en
 (`{{1}}` rol, `{{2}}` detalle; la de Twilio recibe además `{{3}}`, el id del
 movimiento, para el id del botón) y, si se quieren
 respuestas, botones de respuesta rápida: uno llamado «Resuelto» y los demás para
-postergar. En esa misma pantalla se indica el payload (minutos) de cada botón.
+postergar, con la duración en el texto («Recordar en 5 min»). El payload (minutos)
+de cada botón es opcional: solo hace falta si su texto no dice cuánto postergar.
 
 Para recibir las respuestas, en el panel de Meta (WhatsApp → Configuración →
 Webhook) se registra la URL que muestra esa pantalla y el token de verificación,

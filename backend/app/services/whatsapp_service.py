@@ -386,7 +386,7 @@ class WhatsappService:
                         telefono=agenda.whatsapp_telefono,
                         content_sid=config.plantilla_content_sid.strip(),
                         # Solo Twilio lleva el id: su plantilla usa {{3}} como
-                        # id del botón, y el webhook exige un payload numérico.
+                        # id del botón.
                         variables=[*self._variables_plantilla(agenda, movimiento), str(movimiento.id)],
                     )
                 else:

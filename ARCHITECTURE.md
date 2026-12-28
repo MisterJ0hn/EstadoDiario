@@ -941,11 +941,13 @@ verificación** y se suscribe el campo `messages`.
   (el `wamid...` que devolvió Meta al enviar).
 - Botón "Resuelto" (se reconoce por su texto): marca el movimiento leído y
   finaliza el recordatorio.
-- Cualquier otro botón: posterga `payload` minutos creando un recordatorio nuevo
-  (copia del original) y finalizando el anterior. En Meta el payload de un botón
-  de respuesta rápida se fija **al enviar**, no en la plantilla: sale de
-  `configuracion_whatsapp.plantilla_botones` (p. ej. `0,60,1440`, un número por
-  botón y en el orden de la plantilla).
+- Cualquier otro botón: posterga creando un recordatorio nuevo (copia del
+  original) y finalizando el anterior. Los minutos salen del **texto** del botón
+  («Recordar en 5 min», «1 hora», «2 días»); si el texto no trae una duración, del
+  `payload` numérico. Ese payload es opcional y en Meta se fija **al enviar**, no
+  en la plantilla: sale de `configuracion_whatsapp.plantilla_botones` (p. ej.
+  `0,60,1440`, un número por botón y en el orden de la plantilla). Sin él, Meta
+  devuelve como payload el mismo texto del botón.
 
 **Envío.** `POST https://graph.facebook.com/{versión}/{phone_number_id}/messages`
 con una plantilla aprobada: cuerpo con 2 variables (rol, detalle) y un

@@ -173,14 +173,14 @@ import { ConfiguracionWhatsapp, ConfiguracionWhatsappUpdate } from '@core/models
             </p>
 
             <div>
-              <label class="form-label">Payload de los botones</label>
+              <label class="form-label">Payload de los botones (opcional)</label>
               <input type="text" class="form-input" [(ngModel)]="modelo.plantilla_botones"
                      placeholder="0,60,1440" autocomplete="off" />
               <p class="text-xs text-neutral-400 mt-1">
-                Un número por botón de respuesta rápida, en el mismo orden que en la plantilla y separados
-                por coma. El botón que se llame «Resuelto» marca el movimiento como leído; cualquier otro
-                posterga esa cantidad de minutos (60 = una hora, 1440 = un día). Vacío si la plantilla
-                no tiene botones.
+                El botón que se llame «Resuelto» marca el movimiento como leído; cualquier otro posterga
+                lo que diga su texto («Recordar en 5 min»). Déjelo vacío si los textos ya indican la
+                duración. Si no, un número de minutos por botón, en el orden de la plantilla y separados
+                por coma (60 = una hora, 1440 = un día).
               </p>
             </div>
             }

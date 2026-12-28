@@ -23,6 +23,7 @@ from app.core.crypto import cifrar
 from app.core.exceptions import ForbiddenException
 from app.models.maestra.whatsapp_envio import WhatsappEnvio
 from app.services import whatsapp_service, whatsapp_webhook_service
+from app.services.estado_diario_service import EstadoDiarioService
 from app.services.whatsapp_service import (
     ErrorMeta,
     MetaWhatsappClient,
@@ -430,6 +431,54 @@ def test_un_mensaje_que_nadie_reconoce_responde_ok():
 
     assert resultado["exito"] is True
     assert WAMID in resultado["mensaje"]
+
+
+# ── Qué hace cada botón ───────────────────────────────────
+
+
+def _tocar_boton(texto, payload):
+    """Pasa un botón por el servicio real; devuelve (respuesta, resolver, postergar)."""
+    servicio = EstadoDiarioService(MagicMock())
+    servicio.agenda_repo = MagicMock()
+    agenda = servicio.agenda_repo.find_by_mensaje_id.return_value
+    agenda.id, agenda.estado_diario.id = 5, 99
+    with patch.object(servicio, "_webhook_resolver", return_value="resuelto") as resolver, \
+            patch.object(servicio, "_webhook_postergar", return_value="postergado") as postergar:
+        respuesta = servicio.webhook_whatsapp(WAMID, texto, payload)
+    return respuesta, resolver, postergar
+
+
+@pytest.mark.parametrize("payload", ["Resuelto", "", "0"])
+def test_resuelto_no_depende_del_payload(payload):
+    """Sin payloads configurados Meta devuelve el texto del botón como payload."""
+    _, resolver, postergar = _tocar_boton("Resuelto", payload)
+    resolver.assert_called_once()
+    postergar.assert_not_called()
+
+
+@pytest.mark.parametrize("texto, payload, minutos", [
+    ("Recordar en 5 min", "Recordar en 5 min", 5),
+    ("Recordar en 15 min", "Recordar en 15 min", 15),
+    ("Recordar en 15 minutos", "", 15),
+    ("Posponer 1 h", "", 60),
+    ("Recordar en 2 días", "", 2880),
+    # Manda lo que la persona leyó (en Twilio el payload puede ser un id).
+    ("Recordar en 5 min", "99", 5),
+    # Sin duración en el texto, el payload configurado.
+    ("Mañana", "1440", 1440),
+])
+def test_los_minutos_salen_del_texto_o_del_payload(texto, payload, minutos):
+    _, resolver, postergar = _tocar_boton(texto, payload)
+    resolver.assert_not_called()
+    assert postergar.call_args.args[2] == minutos
+
+
+def test_un_boton_sin_duracion_no_hace_nada_y_responde_ok():
+    respuesta, resolver, postergar = _tocar_boton("Más tarde", "Más tarde")
+    assert respuesta["exito"] is True
+    assert "Más tarde" in respuesta["mensaje"]
+    resolver.assert_not_called()
+    postergar.assert_not_called()
 
 
 # ── Al volver: el id se traduce al cliente correcto ───────

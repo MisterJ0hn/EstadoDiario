@@ -66,8 +66,9 @@ class ConfiguracionWhatsapp(BaseMaestra):
     plantilla_idioma: Mapped[Optional[str]] = mapped_column(String(10), default="es")
     # Payload de cada botón de respuesta rápida de la plantilla, en orden y separados
     # por coma: Meta los fija al ENVIAR, no en la plantilla. El botón "Resuelto" se
-    # reconoce por su texto; cualquier otro posterga esa cantidad de minutos
-    # (p. ej. "0,60,1440"). Vacío = la plantilla no tiene botones.
+    # reconoce por su texto; cualquier otro posterga lo que diga su texto
+    # ("Recordar en 5 min") y, si no dice una duración, esta cantidad de minutos
+    # (p. ej. "0,60,1440"). Vacío = no se manda payload; los botones igual funcionan.
     plantilla_botones: Mapped[Optional[str]] = mapped_column(String(100))
 
     # Validar la cabecera X-Hub-Signature-256 de los callbacks. El webhook es
