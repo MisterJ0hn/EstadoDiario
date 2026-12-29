@@ -9,7 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 import * as echarts from 'echarts/core';
-import { LineChart } from 'echarts/charts';
+import { BarChart, LineChart } from 'echarts/charts';
 import {
   GridComponent,
   LegendComponent,
@@ -23,11 +23,12 @@ import { CanvasRenderer } from 'echarts/renderers';
 // gráficos 3D ni el resto del catálogo que acá no se usa.
 //
 // Es el mismo componente que la app de los estudios, con una diferencia: allá
-// se registran barras y torta además de líneas. Acá el único gráfico es la
-// evolución de clientes, así que registrar el resto serían kilobytes que nadie
-// dibuja. Si esta consola llega a tener un gráfico de barras, hay que agregar
-// `BarChart` a esta lista o no se pinta nada y la consola no da error.
+// se registra además la torta. Acá hay líneas (evolución de clientes) y barras
+// (mensajes de WhatsApp); registrar el resto serían kilobytes que nadie dibuja. Un
+// tipo nuevo hay que agregarlo a esta lista o no se pinta nada y la consola no da
+// error.
 echarts.use([
+  BarChart,
   LineChart,
   GridComponent,
   LegendComponent,

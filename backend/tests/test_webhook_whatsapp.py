@@ -22,7 +22,7 @@ import pytest
 from app.core.crypto import cifrar
 from app.core.exceptions import ForbiddenException
 from app.models.maestra.whatsapp_envio import WhatsappEnvio
-from app.services import whatsapp_service, whatsapp_webhook_service
+from app.services import whatsapp_log_service, whatsapp_service, whatsapp_webhook_service
 from app.services.estado_diario_service import EstadoDiarioService
 from app.services.whatsapp_service import (
     ErrorMeta,
@@ -36,6 +36,14 @@ from app.services.whatsapp_service import (
 CLIENTE_ID = 7
 WAMID = "wamid.HBgLNTY5MTExMTExMTEVAgARGBI5QUY0OTc3RjE5OTJBNDQ5NjQA"
 APP_SECRET = "secreto-de-la-app"
+
+
+@pytest.fixture(autouse=True)
+def _sin_registro():
+    """El registro de mensajes abre su propia sesión contra PostgreSQL; acá no hay.
+    Lo que escribe se prueba en test_whatsapp_log.py."""
+    with patch.object(whatsapp_log_service, "SesionMaestra", MagicMock()):
+        yield
 
 
 def _config(**cambios):

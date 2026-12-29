@@ -28,6 +28,7 @@ const ICONO = {
   sobre: 'M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z',
   portapapeles:
     'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4',
+  chat: 'M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z',
   reloj: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z',
   calendario: 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z',
   barras: 'M9 17v-6m3 6V7m3 10v-4M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z',
@@ -69,6 +70,7 @@ const MENU_PLATAFORMA: GrupoMenu[] = [
       // El log de api-pjud SÍ va: es global (una sola base) y se entra a
       // revisarlo sin un cliente en mente.
       { ruta: '/pjud', etiqueta: 'API PJUD', icono: ICONO.reloj },
+      { ruta: '/whatsapp', etiqueta: 'WhatsApp', icono: ICONO.chat },
       { ruta: '/configuracion', etiqueta: 'Configuración', icono: ICONO.engranaje },
     ],
   },

@@ -91,6 +91,15 @@ export const routes: Routes = [
           ),
       },
       {
+        // Los mensajes de WhatsApp de todos los estudios. Global como el log de
+        // api-pjud, y con el mismo `?cliente=12` para acotarlo a uno.
+        path: 'whatsapp',
+        loadComponent: () =>
+          import('./features/admin/whatsapp/whatsapp-mensajes.component').then(
+            (m) => m.WhatsappMensajesComponent
+          ),
+      },
+      {
         // El enlace del perfil estaba en la barra lateral desde siempre, pero
         // sin esta ruta caía en el comodín `**` y volvía al dashboard: parecía
         // que no hacía nada.

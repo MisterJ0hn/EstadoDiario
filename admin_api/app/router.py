@@ -13,6 +13,7 @@ from admin_api.app.endpoints import (
     logs,
     pjud_logs,
     webhook,
+    whatsapp_logs,
 )
 
 # Mismo prefijo que la API de los estudios a propósito: las rutas no cambiaron
@@ -30,6 +31,7 @@ api_router.include_router(facturacion.router)
 # usa una subruta fija (`/{id}/logs`), así que el orden no las cruza.
 api_router.include_router(logs.router)
 api_router.include_router(pjud_logs.router)
+api_router.include_router(whatsapp_logs.router)
 api_router.include_router(configuracion_google.router)
 api_router.include_router(configuracion_smtp.router)
 api_router.include_router(configuracion_whatsapp.router)

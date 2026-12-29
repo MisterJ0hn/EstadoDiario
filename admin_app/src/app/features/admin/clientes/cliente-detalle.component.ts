@@ -48,6 +48,8 @@ type Seccion = 'datos' | 'inbox' | 'webhook' | 'api_keys' | 'usuarios';
                  facturación. -->
             <a routerLink="/bitacora" [queryParams]="{ cliente: c.id }"
                class="btn-secondary btn-sm">Log de cliente</a>
+            <a routerLink="/whatsapp" [queryParams]="{ cliente: c.id }"
+               class="btn-secondary btn-sm">WhatsApp</a>
             <span [class]="claseEstado(c)">{{ textoEstado(c) }}</span>
           </div>
         }

@@ -184,6 +184,12 @@ export const routes: Routes = [
         ],
       },
       {
+        // Los recordatorios enviados por WhatsApp y sus respuestas, como un chat.
+        path: 'whatsapp',
+        loadComponent: () =>
+          import('./features/whatsapp/whatsapp.component').then((m) => m.WhatsappComponent),
+      },
+      {
         // Sus propias facturas, de solo lectura: generar y anular viven en la
         // consola de administración.
         path: 'facturas',

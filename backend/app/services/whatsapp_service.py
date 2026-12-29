@@ -21,11 +21,13 @@ from typing import Optional
 import requests
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.crypto import descifrar
 from app.models.estado_diario_agenda import EstadoDiarioAgenda
 from app.models.maestra.whatsapp_envio import WhatsappEnvio
 from app.repositories.configuracion_whatsapp_repository import ConfiguracionWhatsappRepository
 from app.repositories.estado_diario_agenda_repository import EstadoDiarioAgendaRepository
+from app.services import whatsapp_log_service
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +38,14 @@ TIMEOUT_SEGUNDOS = 20
 
 class ErrorMeta(Exception):
     """Meta rechazó la llamada o no hubo forma de hacerla. El mensaje va en español
-    y se guarda tal cual en `mensaje_error` del recordatorio."""
+    y se guarda tal cual en `mensaje_error` del recordatorio.
+
+    `codigo` es el del proveedor (131037, 63016...) o uno nuestro cuando no hubo
+    respuesta: con él se agrupan los reintentos y se filtra en la pantalla."""
+
+    def __init__(self, mensaje: str, codigo: Optional[object] = None) -> None:
+        super().__init__(mensaje)
+        self.codigo = str(codigo) if codigo else "otro"
 
 
 # ── Verificación y firma del webhook ──────────────────────────────────────
@@ -128,7 +137,7 @@ def normalizar_telefono(numero: str) -> str:
     return re.sub(r"\D", "", numero or "")
 
 
-def _mensaje_de_error(respuesta: requests.Response) -> str:
+def _error_de_meta(respuesta: requests.Response) -> ErrorMeta:
     try:
         error = (respuesta.json() or {}).get("error") or {}
     except ValueError:
@@ -139,7 +148,10 @@ def _mensaje_de_error(respuesta: requests.Response) -> str:
         partes.append(detalle)
     if error.get("code") is not None:
         partes.append(f"código {error['code']}")
-    return "Error de WhatsApp (Meta): " + " · ".join(partes)
+    return ErrorMeta(
+        "Error de WhatsApp (Meta): " + " · ".join(partes),
+        error.get("code") or f"HTTP {respuesta.status_code}",
+    )
 
 
 class MetaWhatsappClient:
@@ -162,9 +174,9 @@ class MetaWhatsappClient:
                 **kwargs,
             )
         except requests.RequestException as e:
-            raise ErrorMeta(f"No se pudo contactar a Meta: {e}") from e
+            raise ErrorMeta(f"No se pudo contactar a Meta: {e}", "sin conexión") from e
         if respuesta.status_code >= 400:
-            raise ErrorMeta(_mensaje_de_error(respuesta))
+            raise _error_de_meta(respuesta)
         try:
             return respuesta.json()
         except ValueError as e:
@@ -247,6 +259,7 @@ class MetaWhatsappClient:
 
 
 TWILIO_URL = "https://api.twilio.com/2010-04-01"
+RUTA_WEBHOOK_TWILIO = "/api/v1/estado-diario/request-tw"
 
 
 def _canal_twilio(numero: str) -> str:
@@ -277,7 +290,7 @@ class TwilioWhatsappClient:
                 **kwargs,
             )
         except requests.RequestException as e:
-            raise ErrorMeta(f"No se pudo contactar a Twilio: {e}") from e
+            raise ErrorMeta(f"No se pudo contactar a Twilio: {e}", "sin conexión") from e
         try:
             datos = respuesta.json()
         except ValueError:
@@ -285,7 +298,10 @@ class TwilioWhatsappClient:
         if respuesta.status_code >= 400:
             detalle = datos.get("message") or f"HTTP {respuesta.status_code}"
             codigo = f" · código {datos['code']}" if datos.get("code") else ""
-            raise ErrorMeta(f"Error de Twilio: {detalle}{codigo}")
+            raise ErrorMeta(
+                f"Error de Twilio: {detalle}{codigo}",
+                datos.get("code") or f"HTTP {respuesta.status_code}",
+            )
         return datos
 
     def probar(self) -> str:
@@ -294,10 +310,24 @@ class TwilioWhatsappClient:
         nombre = datos.get("friendly_name") or self._sid
         return f"Cuenta: {nombre} ({datos.get('status', 'sin estado')}). Emisor: {self.numero}"
 
+    @staticmethod
+    def _aviso_de_entrega() -> dict:
+        """Meta avisa la entrega sola; Twilio, solo si se le pide en cada envío. Y
+        casi todos sus errores llegan así, después de haber aceptado el mensaje.
+
+        Sin una URL pública https no se manda: Twilio rechazaría el envío entero."""
+        base = settings.PUBLIC_BASE_URL.rstrip("/")
+        if not base.startswith("https://"):
+            return {}
+        return {"StatusCallback": f"{base}{RUTA_WEBHOOK_TWILIO}"}
+
     def _enviar(self, telefono: str, campos: dict) -> str:
         datos = self._llamar(
             "POST", "/Messages.json",
-            data={"From": self.numero, "To": _canal_twilio(telefono), **campos},
+            data={
+                "From": self.numero, "To": _canal_twilio(telefono),
+                **self._aviso_de_entrega(), **campos,
+            },
         )
         sid = datos.get("sid") or ""
         if not sid:
@@ -372,6 +402,7 @@ class WhatsappService:
             if not agenda.whatsapp_telefono or not normalizar_telefono(agenda.whatsapp_telefono):
                 agenda.mensaje_error = "Sin número de teléfono destino"
                 errores += 1
+                self._registrar(config, agenda, codigo="sin número")
                 continue
 
             try:
@@ -410,14 +441,17 @@ class WhatsappService:
                     fecha_envio=datetime.now(timezone.utc),
                 ))
                 enviados += 1
+                self._registrar(config, agenda)
             except ErrorMeta as e:
                 logger.warning("Error de Meta enviando agenda %s: %s", agenda.id, e)
                 agenda.mensaje_error = str(e)
                 errores += 1
+                self._registrar(config, agenda, codigo=e.codigo)
             except Exception as e:
                 logger.exception("Fallo inesperado enviando WhatsApp para agenda %s", agenda.id)
                 agenda.mensaje_error = str(e)
                 errores += 1
+                self._registrar(config, agenda, codigo="interno")
 
         self.db.commit()
 
@@ -443,6 +477,37 @@ class WhatsappService:
             "enviados": enviados,
             "errores": errores,
         }
+
+    def _registrar(self, config, agenda: EstadoDiarioAgenda, codigo: Optional[str] = None) -> None:
+        """Deja el mensaje en `whatsapp_log`, que es lo que muestra la pantalla de
+        WhatsApp. Sin `codigo`, salió; con él, falló con `agenda.mensaje_error`.
+
+        El try cubre armar los datos: a esta altura el mensaje ya salió, y una
+        excepción acá lo daría por fallido y se enviaría dos veces."""
+        try:
+            movimiento = agenda.estado_diario
+            usuario = getattr(agenda, "usuario_registro", None)
+            datos = dict(
+                proveedor=config.proveedor or "meta",
+                cliente_id=self.cliente_id,
+                agenda_id=agenda.id,
+                numero=agenda.whatsapp_telefono,
+                contacto=usuario.nombre_completo if usuario else None,
+                rol=movimiento.rol if movimiento else None,
+                # Con plantilla, el texto exacto lo tiene el proveedor: acá va lo
+                # mismo que en modo texto, que son los datos que sí conocemos.
+                texto=self._texto_recordatorio(agenda, movimiento) if movimiento else agenda.detalle,
+            )
+            if codigo is None:
+                whatsapp_log_service.registrar_envio(
+                    mensaje_id=agenda.whatsapp_mensaje_id, **datos
+                )
+            else:
+                whatsapp_log_service.registrar_error_envio(
+                    codigo=codigo, motivo=agenda.mensaje_error or "", **datos
+                )
+        except Exception:
+            logger.exception("No se pudo registrar el WhatsApp de la agenda %s", agenda.id)
 
     @staticmethod
     def _texto_recordatorio(agenda: EstadoDiarioAgenda, movimiento) -> str:

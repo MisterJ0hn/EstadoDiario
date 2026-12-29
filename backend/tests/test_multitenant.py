@@ -183,6 +183,11 @@ def test_la_base_principal_no_lleva_datos_operativos():
         # —no trae JWT— y sin esta tabla no tendría de dónde sacar el tenant;
         # guardarla en la base del cliente sería tener que saber la respuesta
         # para poder buscarla. Ver app/services/whatsapp_webhook_service.py.
+        # Los mensajes que muestra la pantalla de WhatsApp. El número emisor es uno
+        # para todos los estudios y un mensaje entrante puede no ser de ninguno. La
+        # API de los estudios filtra siempre por el cliente del token: ver
+        # test_whatsapp_log.py.
+        "whatsapp_log",
         "whatsapp_mensaje",
     ]
 

@@ -13,9 +13,10 @@ conexión contra la base de ningún estudio. Al revés, cualquiera que conociera
 URL podría hacernos recorrer todas las bases con un id inventado.
 
 El mismo webhook recibe de Meta todo lo que pasa con la línea: respuestas, estados
-de entrega ("sent", "delivered", "read") y mensajes de texto libre. Solo las
-respuestas a un botón de un recordatorio nos interesan; el resto se responde 200
-sin hacer nada, porque Meta reintenta lo que contesta con error.
+de entrega ("sent", "delivered", "read", "failed") y mensajes de texto libre. Todo
+eso queda en el registro que muestra la pantalla de WhatsApp (`_registrar`), pero
+solo las respuestas a un botón de un recordatorio HACEN algo; el resto se responde
+200 y nada más, porque Meta reintenta lo que contesta con error.
 
 Cómo se resuelve el cliente, en orden:
 
@@ -39,12 +40,28 @@ from app.core.database import sesion_tenant
 from app.core.exceptions import ForbiddenException
 from app.models.maestra.cliente import Cliente
 from app.models.maestra.whatsapp_envio import WhatsappEnvio
+from app.models.maestra.whatsapp_log import WhatsappLog
 from app.repositories.cliente_repository import ClienteRepository
 from app.repositories.estado_diario_agenda_repository import EstadoDiarioAgendaRepository
+from app.services import whatsapp_log_service
 from app.services.estado_diario_service import EstadoDiarioService
 from app.services.whatsapp_service import token_de_verificacion_valido, validar_firma_meta
 
 logger = logging.getLogger(__name__)
+
+
+# Estados de entrega de Meta → los nuestros. "sent" no está: la fila nace enviada.
+_ESTADOS_META = {
+    "delivered": WhatsappLog.ESTADO_ENTREGADO,
+    "read": WhatsappLog.ESTADO_LEIDO,
+    "failed": WhatsappLog.ESTADO_FALLIDO,
+}
+
+# Cómo se nombra en el registro lo que llega sin texto. El archivo no se guarda.
+_ADJUNTOS_META = {
+    "image": "Imagen", "video": "Video", "audio": "Audio", "document": "Documento",
+    "sticker": "Sticker", "location": "Ubicación", "contacts": "Contacto",
+}
 
 
 @dataclass(frozen=True)
@@ -101,6 +118,71 @@ def extraer_respuestas(cuerpo: dict) -> list[RespuestaBoton]:
     return respuestas
 
 
+def _texto_recibido(mensaje: dict) -> str:
+    """Lo que se lee en el chat de un mensaje entrante, sea del tipo que sea."""
+    tipo = str(mensaje.get("type") or "")
+    contenido = mensaje.get(tipo)
+    contenido = contenido if isinstance(contenido, dict) else {}
+    if tipo == "text":
+        texto = contenido.get("body")
+    elif tipo == "button":
+        texto = contenido.get("text")
+    elif tipo == "interactive":
+        opcion = contenido.get("button_reply") or contenido.get("list_reply") or {}
+        texto = opcion.get("title")
+    elif tipo == "reaction":
+        texto = contenido.get("emoji")
+    else:
+        adjunto = f"[{_ADJUNTOS_META.get(tipo, 'Mensaje no compatible')}]"
+        texto = " ".join(p for p in (adjunto, contenido.get("caption")) if p)
+    return str(texto or "[Mensaje vacío]").strip()
+
+
+def _fecha_de_meta(valor) -> Optional[datetime]:
+    try:
+        return datetime.fromtimestamp(int(valor), tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _registrar(cuerpo: dict) -> None:
+    """Deja en `whatsapp_log` los mensajes y los avisos de entrega del callback.
+
+    Es solo registro: nada de lo que falle acá cambia la respuesta a Meta."""
+    try:
+        for entrada in cuerpo.get("entry") or []:
+            for cambio in (entrada or {}).get("changes") or []:
+                valor = (cambio or {}).get("value") or {}
+                nombres = {
+                    c.get("wa_id"): (c.get("profile") or {}).get("name")
+                    for c in valor.get("contacts") or []
+                }
+                for mensaje in valor.get("messages") or []:
+                    whatsapp_log_service.registrar_recibido(
+                        proveedor="meta",
+                        numero=str(mensaje.get("from") or ""),
+                        texto=_texto_recibido(mensaje),
+                        mensaje_id=str(mensaje.get("id") or ""),
+                        responde_a=(mensaje.get("context") or {}).get("id"),
+                        contacto=nombres.get(mensaje.get("from")),
+                        fecha_hora=_fecha_de_meta(mensaje.get("timestamp")),
+                    )
+                for aviso in valor.get("statuses") or []:
+                    estado = _ESTADOS_META.get(aviso.get("status"))
+                    if estado is None:
+                        continue
+                    error = (aviso.get("errors") or [{}])[0] or {}
+                    detalle = (error.get("error_data") or {}).get("details")
+                    partes = [error.get("title") or error.get("message"), detalle]
+                    whatsapp_log_service.actualizar_estado(
+                        str(aviso.get("id") or ""), estado,
+                        codigo=error.get("code"),
+                        motivo=" · ".join(dict.fromkeys(str(p) for p in partes if p)),
+                    )
+    except Exception:
+        logger.exception("No se pudo registrar el callback de WhatsApp")
+
+
 def procesar_callback(
     db_maestra: Session, cuerpo: bytes, firma: Optional[str] = None
 ) -> dict:
@@ -125,6 +207,8 @@ def procesar_callback(
         return _sin_procesar("El cuerpo no es JSON: nada que procesar")
     if not isinstance(datos, dict):
         return _sin_procesar("El cuerpo no es un objeto JSON: nada que procesar")
+
+    _registrar(datos)
 
     respuestas = extraer_respuestas(datos)
     if not respuestas:

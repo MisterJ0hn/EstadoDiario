@@ -903,6 +903,8 @@ configurar la casilla son de la plataforma.
 | POST   | /api/v1/estado-diario/{id}/agenda           | Crear entrada de agenda      |
 | GET    | /api/v1/estado-diario/request-wa            | Verificación webhook Meta    |
 | POST   | /api/v1/estado-diario/request-wa            | Webhook WhatsApp (público)   |
+| POST   | /api/v1/estado-diario/request-tw            | Webhook Twilio (público)     |
+| GET    | /api/v1/whatsapp/{conversaciones\|mensajes\|resumen} | Mensajes de WhatsApp del estudio (en la consola, `/api/v1/admin/whatsapp/...`) |
 | POST   | /api/v1/causas/pjud/callback                | Callback api-pjud (público)  |
 | GET    | /api/v1/causas/cortes/pjud/por-ingreso      | Causa de Apelaciones de la cartera por número de ingreso y corte (botón "Detalle PJUD" del estado diario de Corte) |
 
@@ -934,8 +936,8 @@ verificación** y se suscribe el campo `messages`.
   Meta nunca la manda. Puesta ahí deja el webhook mudo y sin rastro, porque
   la bitácora se escribe dentro del handler que no llegó a correr.
 - Por el mismo webhook llegan también los estados de entrega y los mensajes de
-  texto libre: se responde 200 sin hacer nada (Meta reintenta lo que contesta
-  con error). Solo cuentan las respuestas a botón (`type: button` de plantilla o
+  texto libre: quedan en `whatsapp_log` y se responde 200 sin hacer nada más (Meta
+  reintenta lo que contesta con error). Solo actúan las respuestas a botón (`type: button` de plantilla o
   `interactive.button_reply`).
 - Ubica el recordatorio por `context.id` = `estado_diario_agenda.whatsapp_mensaje_id`
   (el `wamid...` que devolvió Meta al enviar).
@@ -964,6 +966,26 @@ con esa consulta. Si el id no está anotado recorre las bases de los clientes
 activos buscándolo, y anota lo que encuentra: cada mensaje paga ese recorrido una
 sola vez. Lo orquesta `app/services/whatsapp_webhook_service.py`; la lógica sobre
 la base del estudio sigue en `EstadoDiarioService.webhook_whatsapp`.
+
+**Registro de mensajes (`whatsapp_log`).** Es lo que dibuja la pantalla WhatsApp
+—un chat por número, el gráfico por día y los filtros— en las apps de los estudios
+y en la consola. Lo escribe `whatsapp_log_service.py` para Meta y Twilio, con
+sesión propia y sin dejar escapar errores: si falla, el envío y el webhook siguen.
+
+- *Enviado*: el proveedor aceptó el mensaje. Los avisos de entrega lo pasan a
+  entregado, leído o **erróneo**. Meta los manda solo; a Twilio se le piden con
+  `StatusCallback`, únicamente si `PUBLIC_BASE_URL` es https.
+- *Erróneo* al enviar: una fila por recordatorio, código y día, con `intentos`. El
+  cron reintenta cada 5 minutos y serían 288 filas diarias.
+- *Recibido*: botones y texto libre, sin repetir por `mensaje_id`. Un texto que no
+  contesta a un recordatorio se atribuye al estudio solo si fue el único que le
+  escribió a ese número en 24 horas; si no, queda sin estudio y lo ve solo la consola.
+- **Aislamiento**: está en la base principal, así que la API de los estudios impone
+  a cada consulta el `cliente_id` del token y no lo acepta como parámetro.
+- El texto es rol y detalle: la redacción de la plantilla la tiene el proveedor.
+- La borra `purgar_logs`, con el mismo plazo que la bitácora del estudio.
+- El componente `shared/components/whatsapp-chat` es una copia idéntica en
+  `frontend`, `ionic_app` y `admin_app`: un cambio va en los tres.
 
 > Migración desde Twilio: `whatsapp_mensaje` es una tabla nueva (la antigua
 > `whatsapp_envio` guardaba SIDs de 64 caracteres NOT NULL y un id de Meta no

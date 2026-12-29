@@ -22,6 +22,7 @@ distinta superficie expuesta.
 | `POST /api/v1/admin/configuracion/sistema/purgar-log` | Purga inmediata de la bitácora de todos los clientes |
 | `GET/PUT /api/v1/configuracion-google` | Client ID/Secret de Google Cloud (global) |
 | `GET/PUT /api/v1/configuracion-whatsapp` | Credenciales de WhatsApp (Meta, global) |
+| `GET /api/v1/admin/whatsapp/{conversaciones,mensajes,resumen}` | Mensajes de WhatsApp de todos los estudios (Meta y Twilio) |
 | `GET /health` | Salud del servicio |
 
 Las respuestas de operación usan el contrato de la casa: `{"exito": bool,

@@ -14,6 +14,7 @@ from app.api.v1.endpoints import (
     pagos,
     pjud_espejo,
     reportes,
+    whatsapp,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -31,3 +32,4 @@ api_router.include_router(audiencias.router)
 api_router.include_router(reportes.router)
 api_router.include_router(configuracion_correo.router)
 api_router.include_router(google_calendar.router)
+api_router.include_router(whatsapp.router)

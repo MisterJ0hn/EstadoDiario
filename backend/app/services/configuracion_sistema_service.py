@@ -18,6 +18,7 @@ from app.models.maestra.cliente import Cliente
 from app.repositories.cliente_repository import ClienteRepository
 from app.repositories.configuracion_sistema_repository import ConfiguracionSistemaRepository
 from app.repositories.log_actividades_repository import LogActividadesRepository
+from app.repositories.whatsapp_log_repository import WhatsappLogRepository
 from app.schemas.comunes import OperacionResponse
 
 logger = logging.getLogger(__name__)
@@ -41,16 +42,28 @@ class ConfiguracionSistemaService:
         procesados = 0
         eliminados = 0
         con_error = 0
+        mensajes = WhatsappLogRepository(self.db)
 
         for cliente in self._clientes_con_base():
             dias = cliente.dias_retencion_log or global_dias
             try:
                 with sesion_tenant(cliente.guid) as db_tenant:
                     eliminados += LogActividadesRepository(db_tenant).purgar(dias)
+                # Sus mensajes de WhatsApp están en la base principal, pero el
+                # plazo es el mismo: el del estudio.
+                eliminados += mensajes.purgar(dias, cliente.cliente_id)
                 procesados += 1
             except Exception:
                 con_error += 1
+                self.db.rollback()
                 logger.exception("Falló la purga del cliente %s", cliente.guid)
+
+        try:
+            # Los que no se pudieron atribuir a ningún estudio.
+            eliminados += mensajes.purgar(global_dias, None)
+        except Exception:
+            self.db.rollback()
+            logger.exception("Falló la purga de los mensajes de WhatsApp sin estudio")
 
         # Queda registrada aunque alguna base haya fallado: la purga sí corrió,
         # y la consola necesita distinguir "nunca se purgó" de "se purgó y
