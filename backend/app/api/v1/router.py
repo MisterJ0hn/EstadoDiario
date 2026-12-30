@@ -5,6 +5,7 @@ from app.api.v1.endpoints import (
     auth,
     causas,
     configuracion_correo,
+    configuracion_whatsapp,
     dashboard,
     facturas,
     estado_diario,
@@ -15,6 +16,7 @@ from app.api.v1.endpoints import (
     pjud_espejo,
     reportes,
     whatsapp,
+    whatsapp_webhook,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -33,3 +35,5 @@ api_router.include_router(reportes.router)
 api_router.include_router(configuracion_correo.router)
 api_router.include_router(google_calendar.router)
 api_router.include_router(whatsapp.router)
+api_router.include_router(configuracion_whatsapp.router)
+api_router.include_router(whatsapp_webhook.router)

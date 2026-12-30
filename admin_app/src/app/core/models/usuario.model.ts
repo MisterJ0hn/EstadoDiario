@@ -19,6 +19,8 @@ export interface Usuario {
    * importar cae al RUT del cliente, que es lo que se hacía antes.
    */
   ruts: string[];
+  /** Puede configurar la cuenta de WhatsApp del estudio. */
+  puede_configurar_whatsapp: boolean;
   fecha_creacion: string;
 }
 
@@ -48,6 +50,7 @@ export interface UsuarioCreate {
   /** La lista COMPLETA: no hay endpoint para agregar o quitar uno solo. */
   ruts: string[];
   activo: boolean;
+  puede_configurar_whatsapp: boolean;
 }
 
 export interface UsuarioUpdate {
@@ -62,4 +65,5 @@ export interface UsuarioUpdate {
   /** Reemplaza a la lista anterior; mandarla vacía borra todos los RUT. */
   ruts: string[];
   activo: boolean;
+  puede_configurar_whatsapp: boolean;
 }

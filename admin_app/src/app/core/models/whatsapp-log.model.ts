@@ -4,7 +4,7 @@ import { Observable } from 'rxjs';
 export type TipoWhatsapp = 'enviado' | 'recibido' | 'erroneo';
 /** Hasta dónde llegó un mensaje nuestro: los tics. */
 export type EstadoWhatsapp = 'enviado' | 'entregado' | 'leido' | 'fallido';
-export type ProveedorWhatsapp = 'meta' | 'twilio';
+export type ProveedorWhatsapp = 'meta' | 'twilio' | 'whapi';
 
 export interface MensajeWhatsapp {
   id: number;

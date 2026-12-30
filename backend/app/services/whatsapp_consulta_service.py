@@ -39,7 +39,7 @@ def filtros_de_la_peticion(
     rol: Optional[str] = Query(None, max_length=100, description="Rol de la causa"),
     motivo: Optional[str] = Query(None, max_length=200, description="Texto o código del error"),
     tipo: Optional[Literal["enviado", "recibido", "erroneo"]] = Query(None),
-    proveedor: Optional[Literal["meta", "twilio"]] = Query(None),
+    proveedor: Optional[Literal["meta", "twilio", "whapi"]] = Query(None),
 ) -> FiltroWhatsapp:
     """Dependencia de FastAPI con los filtros comunes. No incluye el cliente a
     propósito: cada API lo resuelve a su manera."""

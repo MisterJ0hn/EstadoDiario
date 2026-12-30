@@ -59,6 +59,9 @@ class Usuario(BaseTenant):
     # sesión, no ocupa cupo del CAL y existe para que lo que hace una API key
     # quede atribuido a ella en la bitácora.
     es_integracion: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Puede ver y cambiar la cuenta de WhatsApp del estudio. Es la única diferencia
+    # entre usuarios de un mismo estudio, y la asigna la consola de administración.
+    puede_configurar_whatsapp: Mapped[bool] = mapped_column(Boolean, default=False)
     fecha_creacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )

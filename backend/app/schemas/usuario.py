@@ -144,6 +144,7 @@ class UsuarioResponse(BaseModel):
     ruts: list[str] = []
     # Clave provisoria pendiente de cambio (la puso un administrador).
     debe_cambiar_password: bool = False
+    puede_configurar_whatsapp: bool = False
     fecha_creacion: datetime
 
 
@@ -216,6 +217,7 @@ class UsuarioAdminCreate(_ConRuts):
     apellido: Optional[str] = Field(default=None, max_length=200)
     telefono: Optional[str] = Field(default=None, max_length=30)
     activo: bool = True
+    puede_configurar_whatsapp: bool = False
 
     @field_validator("email")
     @classmethod
@@ -235,6 +237,8 @@ class UsuarioAdminUpdate(_ConRuts):
     apellido: Optional[str] = Field(default=None, max_length=200)
     telefono: Optional[str] = Field(default=None, max_length=30)
     activo: bool = True
+    # Ausente = conservar el que tiene: es un permiso, no se quita por omisión.
+    puede_configurar_whatsapp: Optional[bool] = None
 
     @field_validator("email")
     @classmethod

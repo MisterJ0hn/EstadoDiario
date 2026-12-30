@@ -19,12 +19,15 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db_maestra
 from app.core.deps import TenantContexto, get_tenant_actual, get_usuario_actual
+from app.models.usuario import Usuario
 from app.repositories.whatsapp_log_repository import FiltroWhatsapp
+from app.schemas.configuracion_whatsapp import EstadoWhatsappResponse
 from app.schemas.whatsapp_log import (
     WhatsappConversacionesResponse,
     WhatsappMensajesResponse,
     WhatsappResumenResponse,
 )
+from app.services.configuracion_whatsapp_service import ConfiguracionWhatsappService
 from app.services.whatsapp_consulta_service import (
     WhatsappConsultaService,
     filtros_de_la_peticion,
@@ -86,3 +89,18 @@ def resumen(
     db: Session = Depends(get_db_maestra),
 ):
     return WhatsappConsultaService(db).resumen(filtro)
+
+
+@router.get(
+    "/estado",
+    response_model=EstadoWhatsappResponse,
+    summary="Si el estudio tiene WhatsApp listo para enviar",
+)
+def estado(
+    tenant: TenantContexto = Depends(get_tenant_actual),
+    usuario: Usuario = Depends(get_usuario_actual),
+    db: Session = Depends(get_db_maestra),
+):
+    respuesta = ConfiguracionWhatsappService(db, tenant.cliente_id).estado()
+    respuesta.puede_configurar = bool(usuario.puede_configurar_whatsapp)
+    return respuesta

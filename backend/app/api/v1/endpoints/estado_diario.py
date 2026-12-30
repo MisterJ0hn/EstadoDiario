@@ -5,12 +5,13 @@ import uuid
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query, Request, UploadFile, File, Form
-from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core.config import UPLOAD_DIR, settings
+from app.core.config import UPLOAD_DIR
+from app.api.v1.endpoints.whatsapp_webhook import leer_datos_webhook, urls_candidatas
 from app.core.database import get_db_maestra
+from app.core.exceptions import NotFoundException
 from app.core.credenciales_pjud import Sellador, sellador_solicitado
 from app.core.filtro_roles import (
     DESC_ROLES, DESC_ROLES_CORTE, DESC_ROLES_ORIGEN, MAX_ROLES_POST, parse_roles,
@@ -34,6 +35,7 @@ from app.schemas.estado_diario import (
     EstadoDiarioOrigenResponse,
     FechaInicialResponse,
 )
+from app.repositories.configuracion_whatsapp_repository import ConfiguracionWhatsappRepository
 from app.repositories.estado_diario_corte_repository import EstadoDiarioCorteRepository
 from app.services.estado_diario_service import EstadoDiarioService
 from app.services.import_service import ImportService
@@ -576,31 +578,6 @@ def _listar_cortes(
     )
 
 
-# OJO CON EL ORDEN: esta ruta tiene que declararse ANTES de `GET /{estado_diario_id}`.
-# FastAPI prueba las rutas en el orden en que están declaradas, y esa captura
-# cualquier path de un segmento: si va después, el GET de verificación de Meta cae
-# ahí y responde 403 "Not authenticated" sin llegar nunca a este handler (Meta
-# muestra "No se pudo validar la URL de devolución de llamada"). El POST de abajo
-# no tiene el problema porque `/{estado_diario_id}` es solo GET.
-@router.get(
-    "/request-wa",
-    response_class=PlainTextResponse,
-    summary="Verificación del webhook de WhatsApp (la usa Meta al suscribir la URL)",
-)
-def verificar_webhook_whatsapp(
-    hub_mode: str | None = Query(default=None, alias="hub.mode"),
-    hub_verify_token: str | None = Query(default=None, alias="hub.verify_token"),
-    hub_challenge: str | None = Query(default=None, alias="hub.challenge"),
-    db_maestra: Session = Depends(get_db_maestra),
-):
-    """Meta hace un GET con `hub.challenge` al guardar la URL del webhook en su
-    panel, y exige recibirlo de vuelta como texto plano si `hub.verify_token`
-    es el que se configuró en Administración → WhatsApp."""
-    return whatsapp_webhook_service.verificar_suscripcion(
-        db_maestra, hub_mode, hub_verify_token, hub_challenge
-    )
-
-
 @router.get(
     "/{estado_diario_id}",
     summary="Detalle de un movimiento",
@@ -735,105 +712,57 @@ def finalizar_agenda(
     )
 
 
-# ── Webhook de WhatsApp (Meta) ────────────────────────────
+# ── Webhooks de la antigua cuenta de WhatsApp de la plataforma ──
 
-# OJO CON LAS DEPENDENCIAS DE ESTOS ENDPOINTS: van contra la base PRINCIPAL y no
-# llevan `get_db_tenant` ni `get_usuario_actual`. No es un descuido.
+# Hoy cada estudio tiene su cuenta y su URL (`whatsapp_webhook.py`). Estas dos siguen
+# acá solo para las respuestas a los mensajes que salieron cuando el número era uno para
+# todos; no alcanzan ningún mensaje posterior. Se pueden borrar cuando ya nadie responda
+# esos mensajes.
 #
-# Quien llama es Meta, que no manda `Authorization`. `get_db_tenant` arrastra
-# `get_tenant_actual` → `HTTPBearer()`, que con `auto_error=True` corta con 403
-# "Not authenticated" ANTES de entrar al cuerpo de la función. Puesta acá, esa
-# dependencia deja el webhook mudo: los botones del WhatsApp dejan de hacer
-# efecto y no queda ni un registro que lo explique, porque la bitácora se
-# escribe dentro del handler que nunca corre. Ya pasó una vez.
-#
-# El tenant no puede salir de un token que no existe: lo resuelve
-# `whatsapp_webhook_service` por el id del mensaje. Mismo caso que el retorno de
-# Webpay en `pagos.py`, que tampoco puede exigir sesión.
+# OJO CON LAS DEPENDENCIAS: base PRINCIPAL y sin sesión, porque quien llama es el
+# proveedor. El porqué está en `whatsapp_webhook.py`.
+
+
+def _config_antigua(db_maestra: Session = Depends(get_db_maestra)):
+    config = ConfiguracionWhatsappRepository(db_maestra).find_antigua_plataforma()
+    if config is None:
+        raise NotFoundException("Webhook desconocido")
+    return config
 
 
 @router.post(
     "/request-wa",
     response_model=WebhookResponse,
-    summary="Webhook de WhatsApp (sin autenticación, valida X-Hub-Signature-256)",
+    summary="Webhook antiguo de WhatsApp (sin autenticación, valida X-Hub-Signature-256)",
 )
 async def webhook_whatsapp(
     request: Request,
+    config=Depends(_config_antigua),
     db_maestra: Session = Depends(get_db_maestra),
 ):
-    """Endpoint público para recibir los callbacks de Meta.
-
-    No lleva Bearer token porque quien llama es Meta; lo que autentica el
-    request es la firma X-Hub-Signature-256 sobre el cuerpo exacto (se valida
-    con el App Secret de la configuración de WhatsApp, ver
-    ConfiguracionWhatsapp.validar_firma_webhook). Por eso se lee el cuerpo
-    crudo: reserializar el JSON cambiaría los bytes y rompería la firma.
-    """
-    cuerpo = await request.body()
     return whatsapp_webhook_service.procesar_callback(
         db_maestra,
-        cuerpo,
+        config,
+        await request.body(),
         firma=request.headers.get("X-Hub-Signature-256"),
     )
-
-
-# Webhook de Twilio. Mismas reglas que `/request-wa` (ver el OJO de arriba): va
-# contra la base PRINCIPAL y sin `get_db_tenant`, porque Twilio no manda Bearer.
-async def _leer_datos_webhook(request: Request) -> dict:
-    """Twilio postea application/x-www-form-urlencoded; se aceptan además JSON y
-    query string para poder probar el endpoint a mano."""
-    try:
-        formulario = await request.form()
-        if formulario:
-            return {clave: str(valor) for clave, valor in formulario.multi_items()}
-    except Exception:
-        logger.warning("No se pudo leer el body como formulario", exc_info=True)
-
-    try:
-        cuerpo = await request.json()
-        if isinstance(cuerpo, dict) and cuerpo:
-            return cuerpo
-    except Exception:
-        pass  # Body vacío o no-JSON: se cae a los query params.
-
-    return dict(request.query_params)
-
-
-def _urls_candidatas(request: Request) -> list[str]:
-    """URLs contra las que se prueba la firma de Twilio.
-
-    Twilio firma la URL exacta de su consola. El backend corre detrás de un proxy
-    y ve otra (http y un host interno): se prueba primero la pública
-    (PUBLIC_BASE_URL), luego lo que reporta el proxy y por último la propia.
-    """
-    ruta = request.url.path
-    if request.url.query:
-        ruta = f"{ruta}?{request.url.query}"
-
-    candidatas = [f"{settings.PUBLIC_BASE_URL.rstrip('/')}{ruta}"]
-    proto = request.headers.get("x-forwarded-proto")
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host")
-    if proto and host:
-        candidatas.append(f"{proto}://{host}{ruta}")
-    candidatas.append(str(request.url))
-    return list(dict.fromkeys(candidatas))
 
 
 @router.post(
     "/request-tw",
     response_model=WebhookResponse,
-    summary="Webhook de Twilio (sin autenticación, valida X-Twilio-Signature)",
+    summary="Webhook antiguo de Twilio (sin autenticación, valida X-Twilio-Signature)",
 )
 async def webhook_twilio(
     request: Request,
+    config=Depends(_config_antigua),
     db_maestra: Session = Depends(get_db_maestra),
 ):
-    """Endpoint público para los callbacks de Twilio; lo autentica la firma
-    X-Twilio-Signature (se apaga con `validar_firma_webhook`)."""
-    datos = await _leer_datos_webhook(request)
+    datos = await leer_datos_webhook(request)
     return twilio_webhook_service.procesar_callback(
         db_maestra,
+        config,
         datos,
         firma=request.headers.get("X-Twilio-Signature"),
-        urls=_urls_candidatas(request),
+        urls=urls_candidatas(request),
     )

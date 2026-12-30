@@ -230,10 +230,10 @@ todos, para que no desaparezcan sin que nadie lo note.
 
 Cada abogado conecta su propio Google Calendar desde **Mi Perfil** (OAuth
 individual, sin organización de Google Workspace). El administrador
-configura las credenciales del proyecto de Google y de WhatsApp (Meta) desde
-**Administración → Google Calendar** y **Administración → WhatsApp**; ambas
-viven en la base de datos, cifradas, igual que la contraseña de correo — no
-van en el `.env`.
+configura las credenciales del proyecto de Google desde **Administración →
+Google Calendar**. El WhatsApp es de cada estudio y se configura en su propia
+app (ver más abajo). Todo vive en la base de datos, cifrado, igual que la
+contraseña de correo — no va en el `.env`.
 
 Variables de entorno necesarias: solo `PUBLIC_BASE_URL` (la URL pública del
 sitio, sin barra final), usada para armar el redirect URI de Google
@@ -256,18 +256,32 @@ llegaron a su fecha/hora de envío:
 */5 * * * * docker exec ed_backend python -m app.jobs.enviar_recordatorios_whatsapp >> /var/log/estado_diario_whatsapp.log 2>&1
 ```
 
-Requiere una app de Meta con WhatsApp Business (Cloud API), un token de acceso
-permanente, el Phone Number ID y una plantilla ya aprobada, pegados en
-**Administración → WhatsApp**. La plantilla de Meta lleva 2 variables en el cuerpo
-(`{{1}}` rol, `{{2}}` detalle; la de Twilio recibe además `{{3}}`, el id del
-movimiento, para el id del botón) y, si se quieren
-respuestas, botones de respuesta rápida: uno llamado «Resuelto» y los demás para
-postergar, con la duración en el texto («Recordar en 5 min»). El payload (minutos)
-de cada botón es opcional: solo hace falta si su texto no dice cuánto postergar.
+**Cada estudio usa su propia cuenta** (Meta, Twilio o Whapi). Mientras no la
+configure y active, no se le envía ningún recordatorio.
 
-Para recibir las respuestas, en el panel de Meta (WhatsApp → Configuración →
-Webhook) se registra la URL que muestra esa pantalla y el token de verificación,
-y se suscribe el campo `messages`. Guarde la configuración antes de verificar.
+1. En la consola: **Clientes → (el estudio) → Usuarios**, editar a la persona a
+   cargo y marcar **Puede configurar WhatsApp**.
+2. Esa persona entra a la app del estudio, **WhatsApp → Configuración de
+   WhatsApp**, elige el proveedor, guarda y usa **Probar conexión**.
+3. Conecta las respuestas de los botones con la URL que le muestra la pantalla:
+   - *Meta*: WhatsApp → Configuración → Webhook, con el token de verificación y
+     el campo `messages`. Guardar en el sistema antes de verificar.
+   - *Twilio*: «When a message comes in» del número.
+   - *Whapi*: botón **Configurar webhook**; no hay que pegar nada.
+4. Marca **Activar envío** y guarda.
+
+Qué pide cada uno:
+
+- *Meta*: WhatsApp Business (Cloud API), token permanente, Phone Number ID y una
+  plantilla aprobada con 2 variables (`{{1}}` rol, `{{2}}` detalle) y botones de
+  respuesta rápida: «Resuelto» y los de postergar, con la duración en el texto
+  («Recordar en 5 min»).
+- *Twilio*: Account SID, Auth Token, número y Content SID de la plantilla, que
+  recibe además `{{3}}`, el id del movimiento.
+- *Whapi*: un canal con el número vinculado por código QR y su token. No es la API
+  oficial y WhatsApp puede restringir el número: conviene uno dedicado.
+
+`PUBLIC_BASE_URL` tiene que ser https y alcanzable desde internet.
 
 ## reCAPTCHA (opcional)
 

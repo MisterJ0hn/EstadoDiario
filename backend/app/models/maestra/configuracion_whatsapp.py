@@ -8,29 +8,41 @@ from app.core.database import BaseMaestra
 
 
 class ConfiguracionWhatsapp(BaseMaestra):
-    """Credenciales de la WhatsApp Cloud API de Meta para los recordatorios.
-    Vive en la base principal: una fila global del sistema y, si hace falta,
-    una por cliente (ver `cliente_id`)."""
+    """La cuenta de WhatsApp con que CADA estudio envía sus recordatorios.
+
+    Vive en la base principal porque el webhook, que llega sin sesión, la busca antes
+    de saber a qué base de cliente ir (ver `webhook_clave`)."""
 
     __tablename__ = "configuracion_whatsapp"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
 
-    # Configuración POR CLIENTE. NULL = fila global del sistema, que es la que
-    # se usa cuando el cliente no tiene la suya: las credenciales del proveedor
-    # (Meta, la cuenta SMTP de salida, el proyecto de Google Cloud) suelen
-    # ser del SaaS y no del estudio, pero un cliente grande puede querer las
-    # propias. OJO: en PostgreSQL el UNIQUE no agrupa los NULL, así que no
-    # impide dos filas globales; el repositorio toma la de menor id.
+    # De qué estudio es. La fila con NULL es la antigua cuenta de la plataforma: ya no
+    # envía nada ni se puede editar, y solo sirve para validar las respuestas a los
+    # mensajes que salieron con ella (`/estado-diario/request-wa` y `request-tw`).
     cliente_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("cliente.cliente_id"), unique=True, index=True
     )
 
     activo: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Cuándo se activó por última vez: lo que venció antes no se envía.
+    activado_en: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
-    # Quién entrega los mensajes: 'meta' (Cloud API) o 'twilio'. Cada uno tiene
-    # sus propias credenciales abajo; se puede dejar ambas cargadas y alternar.
+    # Identifica al estudio en la URL de su webhook
+    # (`/api/v1/whatsapp/webhook/{proveedor}/{webhook_clave}`). Aleatoria: con el guid
+    # bastaría conocer la casilla de ingesta del estudio para armar la URL.
+    webhook_clave: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True)
+
+    # Quién entrega los mensajes: 'meta' (Cloud API), 'twilio' o 'whapi'. Cada uno
+    # tiene sus credenciales abajo; se pueden dejar varias cargadas y alternar.
     proveedor: Mapped[str] = mapped_column(String(10), default="meta", server_default="meta")
+
+    # ── Whapi ──
+    # Token del canal. Cifrado.
+    whapi_token_cifrado: Mapped[Optional[str]] = mapped_column(Text)
+    # Lo que Whapi tiene que mandar en una cabecera de cada callback, porque no los
+    # firma. Lo genera el sistema y lo registra en el canal. Cifrado.
+    webhook_secreto_cifrado: Mapped[Optional[str]] = mapped_column(Text)
 
     # ── Twilio ──
     twilio_account_sid: Mapped[Optional[str]] = mapped_column(String(64))

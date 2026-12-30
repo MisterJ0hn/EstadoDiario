@@ -145,6 +145,7 @@ interface DiaDeChat {
             <option value="">Todos</option>
             <option value="meta">Meta</option>
             <option value="twilio">Twilio</option>
+            <option value="whapi">Whapi</option>
           </select>
         </div>
       </app-filtros-panel>
@@ -353,7 +354,7 @@ interface DiaDeChat {
                           </div>
                         }
                         <p class="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-[#667781]">
-                          <span>{{ m.proveedor === 'twilio' ? 'Twilio' : 'Meta' }} ·</span>
+                          <span>{{ proveedores[m.proveedor] }} ·</span>
                           <time [attr.datetime]="m.fecha_hora"
                                 [title]="m.fecha_hora | date: 'dd-MM-yyyy HH:mm:ss'">{{ m.fecha_hora | date: 'HH:mm' }}</time>
                           <ng-container [ngTemplateOutlet]="tics" [ngTemplateOutletContext]="{ $implicit: m }" />
@@ -428,6 +429,7 @@ export class WhatsappChatComponent implements OnInit, OnDestroy {
   private injector = inject(Injector);
 
   readonly series = SERIES;
+  readonly proveedores = { meta: 'Meta', twilio: 'Twilio', whapi: 'Whapi' };
 
   conversaciones = signal<ConversacionWhatsapp[]>([]);
   pagina = signal(1);
@@ -473,7 +475,7 @@ export class WhatsappChatComponent implements OnInit, OnDestroy {
     agregar('rol', 'Causa', f.rol);
     agregar('tipo', 'Tipo', { '': '', enviado: 'Enviados', recibido: 'Recibidos', erroneo: 'Erróneos' }[f.tipo]);
     agregar('motivo', 'Motivo', f.motivo);
-    agregar('proveedor', 'Proveedor', { '': '', meta: 'Meta', twilio: 'Twilio' }[f.proveedor]);
+    agregar('proveedor', 'Proveedor', f.proveedor ? this.proveedores[f.proveedor] : '');
     return lista;
   });
 

@@ -3,7 +3,8 @@
 **El alta y la edición ya no viven acá**: las hace la plataforma, en
 `AdminClienteService` (`/api/v1/admin/clientes/{id}/usuarios`). Quien contrata
 el servicio decide cuántas cuentas hay y quién las tiene. Dentro del estudio no
-hay roles ni permisos: todos ven y hacen todo.
+hay roles: todos ven y hacen todo, salvo la cuenta de WhatsApp, que la maneja quien
+tenga `puede_configurar_whatsapp`.
 
 Nunca existió borrado y sigue sin existir: las tablas operativas referencian
 usuario.id (quién subió el archivo, quién marcó leído o pendiente), así que un
@@ -46,6 +47,7 @@ class UsuarioService:
             # de cada fila hace el trabajo.
             ruts=[r.rut for r in usuario.ruts],
             debe_cambiar_password=usuario.debe_cambiar_password,
+            puede_configurar_whatsapp=bool(usuario.puede_configurar_whatsapp),
             fecha_creacion=usuario.fecha_creacion,
         )
 

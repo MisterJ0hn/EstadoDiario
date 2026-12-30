@@ -601,6 +601,11 @@ type Seccion = 'datos' | 'inbox' | 'webhook' | 'api_keys' | 'usuarios';
                             <span [class]="u.activo ? 'badge-success' : 'badge-neutral'">
                               {{ u.activo ? 'Activo' : 'Inactivo' }}
                             </span>
+                            @if (u.puede_configurar_whatsapp) {
+                              <span class="badge-neutral ml-1" title="Puede configurar el WhatsApp del estudio">
+                                WhatsApp
+                              </span>
+                            }
                           </td>
                           <td>
                             <button type="button" class="btn-outline btn-sm" (click)="abrirEdicionUsuario(u)">
@@ -749,6 +754,17 @@ type Seccion = 'datos' | 'inbox' | 'webhook' | 'api_keys' | 'usuarios';
                 <label class="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" [(ngModel)]="usuarioModelo.activo" />
                   <span class="text-sm text-neutral-700">Cuenta activa</span>
+                </label>
+              </div>
+              <div>
+                <label class="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" class="mt-1" [(ngModel)]="usuarioModelo.puede_configurar_whatsapp" />
+                  <span class="text-sm text-neutral-700">
+                    Puede configurar WhatsApp
+                    <span class="block text-xs text-neutral-500">
+                      Elige el número y el proveedor con que el estudio envía sus recordatorios.
+                    </span>
+                  </span>
                 </label>
               </div>
             </div>
@@ -1083,6 +1099,7 @@ export class ClienteDetalleComponent implements OnInit {
       telefono: '',
       ruts: [] as string[],
       activo: true,
+      puede_configurar_whatsapp: false,
     };
   }
 
@@ -1198,6 +1215,7 @@ export class ClienteDetalleComponent implements OnInit {
       // modificada la lista que se está mostrando en la tabla.
       ruts: [...u.ruts],
       activo: u.activo,
+      puede_configurar_whatsapp: u.puede_configurar_whatsapp,
     };
     this.rutBorrador = '';
     this.errorRut.set('');
@@ -1272,6 +1290,7 @@ export class ClienteDetalleComponent implements OnInit {
       telefono: this.usuarioModelo.telefono.trim() || null,
       ruts: this.usuarioModelo.ruts,
       activo: this.usuarioModelo.activo,
+      puede_configurar_whatsapp: this.usuarioModelo.puede_configurar_whatsapp,
     };
 
     const peticion = id

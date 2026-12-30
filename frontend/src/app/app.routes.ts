@@ -184,6 +184,14 @@ export const routes: Routes = [
         ],
       },
       {
+        // Solo para quien tiene el permiso; a los demás el backend les responde 403.
+        path: 'whatsapp/configuracion',
+        loadComponent: () =>
+          import('./features/whatsapp/whatsapp-config.component').then(
+            (m) => m.WhatsappConfigComponent
+          ),
+      },
+      {
         // Los recordatorios enviados por WhatsApp y sus respuestas, como un chat.
         path: 'whatsapp',
         loadComponent: () =>
@@ -218,8 +226,9 @@ export const routes: Routes = [
             redirectTo: '/estado-diario?tab=correo',
             pathMatch: 'full',
           },
-          // SMTP, Google Calendar y WhatsApp dejaron de ser del estudio: son
-          // servicios del sistema y viven en /admin/configuracion.
+          // SMTP y Google Calendar dejaron de ser del estudio: son servicios del
+          // sistema y viven en /admin/configuracion. El WhatsApp sí es de cada
+          // estudio: /whatsapp/configuracion.
           { path: '', redirectTo: 'correo/log', pathMatch: 'full' },
         ],
       },

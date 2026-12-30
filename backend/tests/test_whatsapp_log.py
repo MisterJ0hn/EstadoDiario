@@ -23,7 +23,7 @@ from app.repositories.whatsapp_log_repository import FiltroWhatsapp, WhatsappLog
 from app.services import (
     twilio_webhook_service,
     whatsapp_log_service,
-    whatsapp_service,
+    whatsapp_proveedores,
     whatsapp_webhook_service,
 )
 from app.services.whatsapp_consulta_service import (
@@ -82,7 +82,7 @@ def _fallar(**cambios):
 
 
 def _recibir(mensaje_id="wamid.r1", **cambios):
-    datos = dict(proveedor="meta", numero=NUMERO, texto="Resuelto", mensaje_id=mensaje_id)
+    datos = dict(proveedor="meta", numero=NUMERO, texto="Resuelto", mensaje_id=mensaje_id, cliente_id=1)
     whatsapp_log_service.registrar_recibido(**{**datos, **cambios})
 
 
@@ -129,14 +129,14 @@ def test_otro_error_otro_recordatorio_u_otro_dia_es_otra_fila(db):
 def test_los_avisos_de_entrega_no_retroceden(db, avisos, final):
     _enviar()
     for aviso in avisos:
-        whatsapp_log_service.actualizar_estado("wamid.1", aviso)
+        whatsapp_log_service.actualizar_estado("wamid.1", aviso, cliente_id=1)
     [fila] = _filas(db)
     assert (fila.estado, fila.tipo) == (final, "enviado")
 
 
 def test_un_mensaje_aceptado_que_falla_despues_pasa_a_erroneo(db):
     _enviar()
-    whatsapp_log_service.actualizar_estado("wamid.1", "fallido", codigo=131026, motivo="Sin WhatsApp")
+    whatsapp_log_service.actualizar_estado("wamid.1", "fallido", cliente_id=1, codigo=131026, motivo="Sin WhatsApp")
     [fila] = _filas(db)
     assert (fila.tipo, fila.estado, fila.error_codigo) == ("erroneo", "fallido", "131026")
 
@@ -156,24 +156,28 @@ def test_una_respuesta_hereda_el_estudio_y_la_causa_del_mensaje_citado(db):
     assert fila.contacto == "Ana Pérez"  # como lo llama el estudio
 
 
-def test_una_respuesta_a_un_mensaje_anterior_al_registro_usa_el_indice(db):
+def test_un_webhook_no_alcanza_los_mensajes_de_otro_estudio(db):
+    _enviar("wamid.2", cliente_id=2)
+    whatsapp_log_service.actualizar_estado("wamid.2", "leido", cliente_id=1)
+    _recibir(cliente_id=1, responde_a="wamid.2")
+    ajeno, recibido = _filas(db)
+    assert ajeno.estado == "enviado"
+    assert (recibido.cliente_id, recibido.rol, recibido.agenda_id) == (1, None, None)
+
+
+def test_por_la_url_antigua_el_estudio_sale_solo_del_indice(db):
     db.add(WhatsappEnvio(mensaje_id="wamid.viejo", cliente_id=5))
     db.commit()
-    _recibir(responde_a="wamid.viejo")
-    assert _filas(db)[0].cliente_id == 5
-
-
-def test_un_texto_suelto_solo_se_atribuye_si_no_hay_duda(db):
-    _recibir("wamid.a", texto="hola")
-    assert _filas(db)[-1].cliente_id is None  # nadie le ha escrito
-
-    _enviar("wamid.1", cliente_id=1)
-    _recibir("wamid.b", texto="hola")
-    assert _filas(db)[-1].cliente_id == 1  # solo un estudio
-
-    _enviar("wamid.2", cliente_id=2)
-    _recibir("wamid.c", texto="hola")
-    assert _filas(db)[-1].cliente_id is None  # dos: no se adivina
+    _enviar("wamid.viejo", cliente_id=5)
+    _enviar("wamid.nuevo", cliente_id=1)  # con la cuenta del estudio: no está en el índice
+    for id_ in ("wamid.viejo", "wamid.nuevo"):
+        whatsapp_log_service.actualizar_estado(id_, "leido", cliente_id=None)
+    _recibir("r1", cliente_id=None, responde_a="wamid.viejo")
+    _recibir("r2", cliente_id=None, responde_a="wamid.nuevo")
+    _recibir("r3", cliente_id=None)
+    viejo, nuevo, *recibidos = _filas(db)
+    assert (viejo.estado, nuevo.estado) == ("leido", "enviado")
+    assert [r.cliente_id for r in recibidos] == [5, None, None]
 
 
 def test_si_el_registro_falla_nadie_se_entera():
@@ -181,7 +185,7 @@ def test_si_el_registro_falla_nadie_se_entera():
         _enviar()
         _fallar()
         _recibir()
-        whatsapp_log_service.actualizar_estado("wamid.1", "leido")
+        whatsapp_log_service.actualizar_estado("wamid.1", "leido", cliente_id=1)
 
 
 # ── Desde el envío y los webhooks ─────────────────────────
@@ -189,7 +193,8 @@ def test_si_el_registro_falla_nadie_se_entera():
 
 def _config(**cambios):
     return SimpleNamespace(**{**dict(
-        activo=True, proveedor="meta", modo_envio="texto",
+        cliente_id=1, activo=True, activado_en=None, webhook_clave="clave",
+        proveedor="meta", modo_envio="texto",
         meta_token_cifrado=cifrar("t"), meta_phone_number_id="1", meta_version_api="v21.0",
         plantilla_nombre=None, plantilla_idioma="es", plantilla_botones="",
         plantilla_content_sid=None, twilio_account_sid="ACabc",
@@ -207,10 +212,10 @@ def _correr_envio(respuesta, **config):
     )
     servicio = WhatsappService(MagicMock(), MagicMock(), 7)
     servicio.config_repo = MagicMock()
-    servicio.config_repo.get_or_create.return_value = _config(**config)
+    servicio.config_repo.find_by_cliente.return_value = _config(**config)
     servicio.agenda_repo = MagicMock()
     servicio.agenda_repo.find_pendientes_whatsapp.return_value = [agenda]
-    with patch.object(whatsapp_service.requests, "request", return_value=respuesta) as llamada:
+    with patch.object(whatsapp_proveedores.requests, "request", return_value=respuesta) as llamada:
         servicio.enviar_pendientes()
     return llamada
 
@@ -237,11 +242,11 @@ def test_enviar_pendientes_registra_el_rechazo_con_su_codigo(db):
 
 
 @pytest.mark.parametrize("base, pide", [
-    ("https://app.ejemplo.cl/", "https://app.ejemplo.cl/api/v1/estado-diario/request-tw"),
+    ("https://app.ejemplo.cl/", "https://app.ejemplo.cl/api/v1/whatsapp/webhook/twilio/clave"),
     ("http://localhost:8090", None),
 ])
 def test_twilio_pide_el_aviso_de_entrega_solo_con_url_publica(db, base, pide):
-    with patch.object(whatsapp_service.settings, "PUBLIC_BASE_URL", base):
+    with patch.object(whatsapp_proveedores.settings, "PUBLIC_BASE_URL", base):
         llamada = _correr_envio(_respuesta(201, {"sid": "SM1"}), proveedor="twilio")
     assert llamada.call_args.kwargs["data"].get("StatusCallback") == pide
 
@@ -250,7 +255,7 @@ def _callback_meta(valor):
     cuerpo = json.dumps({"entry": [{"changes": [{"value": valor}]}]}).encode()
     with patch.object(whatsapp_webhook_service, "validar_firma_meta", return_value=None), \
             patch.object(whatsapp_webhook_service, "_resolver_cliente", return_value=None):
-        return whatsapp_webhook_service.procesar_callback(MagicMock(), cuerpo)
+        return whatsapp_webhook_service.procesar_callback(MagicMock(), _config(), cuerpo)
 
 
 def test_meta_texto_libre_y_estado_fallido(db):
@@ -280,8 +285,8 @@ def test_un_callback_de_meta_deforme_no_bota_el_webhook(db):
 
 def _callback_twilio(**datos):
     with patch.object(twilio_webhook_service, "validar_firma_twilio", return_value=None), \
-            patch.object(twilio_webhook_service, "_resolver_cliente", return_value=None):
-        return twilio_webhook_service.procesar_callback(MagicMock(), datos)
+            patch.object(whatsapp_webhook_service, "_resolver_cliente", return_value=None):
+        return twilio_webhook_service.procesar_callback(MagicMock(), _config(), datos)
 
 
 def test_twilio_boton_y_aviso_de_entrega(db):
@@ -307,7 +312,7 @@ def _hoy(**cambios):
 def test_un_estudio_no_ve_mensajes_de_otro_ni_los_sin_atribuir(db):
     _enviar("wamid.1", cliente_id=1)
     _enviar("wamid.2", cliente_id=2, texto="secreto")
-    _recibir("wamid.r", texto="sin dueño")  # dos candidatos: queda sin estudio
+    _recibir("wamid.r", texto="sin dueño", cliente_id=None)  # por la URL antigua
     servicio = WhatsappConsultaService(db)
     filtro = _hoy().del_cliente(1)
 
@@ -335,8 +340,12 @@ def test_la_cita_no_puede_traer_un_mensaje_de_otro_estudio(db):
 def test_la_api_del_estudio_no_acepta_el_cliente_como_parametro():
     from app.main import app
 
-    rutas = [r for r in app.routes if getattr(r, "path", "").startswith("/api/v1/whatsapp")]
-    assert len(rutas) == 3
+    # Los webhooks no llevan sesión: se identifican por la clave de la URL.
+    rutas = [
+        r for r in app.routes
+        if getattr(r, "path", "").startswith("/api/v1/whatsapp/") and "/webhook/" not in r.path
+    ]
+    assert len(rutas) == 4
 
     def recorrer(dependant):
         yield dependant

@@ -177,14 +177,14 @@ def test_la_base_principal_no_lleva_datos_operativos():
         # operativo de ningún cliente: los de ellos van en su propia base, en
         # la tabla homónima de BaseTenant.
         "usuario_password_historial",
-        # (id de mensaje de Meta -> cliente) de cada WhatsApp enviado. Es la excepción
+        # (id de mensaje -> cliente) de lo enviado con la antigua cuenta única de la
+        # plataforma; ya no se escribe. Es la excepción
         # que confirma la regla: SÍ apunta a algo operativo, pero lo que guarda es
-        # justamente EN QUÉ BASE está ese algo. El webhook de WhatsApp es público
+        # justamente EN QUÉ BASE está ese algo. El webhook antiguo es público
         # —no trae JWT— y sin esta tabla no tendría de dónde sacar el tenant;
         # guardarla en la base del cliente sería tener que saber la respuesta
         # para poder buscarla. Ver app/services/whatsapp_webhook_service.py.
-        # Los mensajes que muestra la pantalla de WhatsApp. El número emisor es uno
-        # para todos los estudios y un mensaje entrante puede no ser de ninguno. La
+        # Los mensajes que muestra la pantalla de WhatsApp. La consola los ve juntos. La
         # API de los estudios filtra siempre por el cliente del token: ver
         # test_whatsapp_log.py.
         "whatsapp_log",
@@ -260,6 +260,8 @@ def test_usuario_es_una_tabla_distinta_en_cada_base():
 # datos y probaría además cosas que no son el punto.
 
 PUBLICO_ESTADO_DIARIO = "/api/v1/estado-diario/request-wa"
+# Los dos webhooks antiguos: los autentica la firma del proveedor.
+PUBLICOS_ESTADO_DIARIO = {PUBLICO_ESTADO_DIARIO, "/api/v1/estado-diario/request-tw"}
 
 
 def _rutas(sufijo: str):
@@ -347,7 +349,7 @@ def test_el_resto_de_estado_diario_si_exige_sesion():
 
     for ruta in app.routes:
         path = getattr(ruta, "path", "")
-        if not path.startswith("/api/v1/estado-diario") or path == PUBLICO_ESTADO_DIARIO:
+        if not path.startswith("/api/v1/estado-diario") or path in PUBLICOS_ESTADO_DIARIO:
             continue
         assert "HTTPBearer" in _esquemas_de_seguridad(ruta), (
             f"{path} quedó sin exigir sesión"

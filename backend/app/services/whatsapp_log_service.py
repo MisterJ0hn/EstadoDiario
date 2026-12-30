@@ -13,7 +13,7 @@ ese aviso no encontraría a quién actualizar.
 import functools
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy.exc import IntegrityError
@@ -24,10 +24,6 @@ from app.models.maestra.whatsapp_log import WhatsappLog
 from app.repositories.whatsapp_log_repository import WhatsappLogRepository
 
 logger = logging.getLogger(__name__)
-
-# Ventana de conversación de WhatsApp: el texto libre que llega dentro de ella se
-# atribuye al estudio que escribió, si fue uno solo.
-VENTANA_CONVERSACION = timedelta(hours=24)
 
 # Desde qué estados se puede pasar a cada uno. Los avisos llegan desordenados y
 # repetidos: un "entregado" atrasado no puede pisar un "leído".
@@ -126,17 +122,33 @@ def registrar_error_envio(
 @_solo_registro
 def registrar_recibido(
     db, *, proveedor: str, numero: str, texto: str, mensaje_id: str,
-    responde_a: Optional[str] = None, contacto: Optional[str] = None,
-    fecha_hora: Optional[datetime] = None,
+    cliente_id: Optional[int], responde_a: Optional[str] = None,
+    contacto: Optional[str] = None, fecha_hora: Optional[datetime] = None,
+    solo_conocidos: bool = False,
 ) -> None:
-    """Alguien nos escribió o tocó un botón."""
+    """Alguien nos escribió o tocó un botón.
+
+    `cliente_id` es el dueño del webhook por el que entró; None si entró por la antigua
+    cuenta de la plataforma. Con `solo_conocidos` se guarda únicamente lo que manda
+    alguien a quien el estudio le envió un recordatorio: Whapi avisa de TODOS los chats
+    del número, y los ajenos no son asunto de este sistema.
+    """
     repo = WhatsappLogRepository(db)
     if not mensaje_id or repo.por_mensaje_id(mensaje_id) is not None:
         return  # sin id no hay cómo distinguirlo de un reintento del proveedor
 
     numero = _digitos(numero)
     original = repo.por_mensaje_id(responde_a) if responde_a else None
-    cliente_id = _cliente_del_recibido(db, repo, numero, responde_a, original)
+    if cliente_id is None:
+        cliente_id = _cliente_de_la_plataforma(db, responde_a)
+    if original is not None and original.cliente_id != cliente_id:
+        original = None  # el id es de un mensaje de otro estudio
+    if solo_conocidos:
+        if original is not None:
+            # WhatsApp puede identificar al remitente con un id que no es su teléfono.
+            numero = original.numero
+        elif cliente_id is None or not repo.le_escribio(cliente_id, numero):
+            return
     # Como lo llama el estudio, antes que el nombre que la persona se puso.
     conocido = repo.contacto_de(cliente_id, numero) if cliente_id is not None else None
     db.add(WhatsappLog(
@@ -155,42 +167,30 @@ def registrar_recibido(
     db.commit()
 
 
-def _cliente_del_recibido(
-    db, repo: WhatsappLogRepository, numero: str, responde_a: Optional[str],
-    original: Optional[WhatsappLog],
-) -> Optional[int]:
-    """De qué estudio es un mensaje entrante, o None si no hay certeza.
+def _cliente_de_la_plataforma(db, mensaje_id: Optional[str]) -> Optional[int]:
+    """De qué estudio era un mensaje enviado por la antigua cuenta de la plataforma.
 
-    El número emisor es el mismo para todos, así que un texto suelto no dice a
-    quién le habla. Ante la duda queda sin estudio y solo lo ve la consola:
-    mostrárselo al estudio equivocado sería filtrar datos de otro.
+    Solo se sabe si responde a uno de esos mensajes. Un texto suelto queda sin estudio y
+    lo ve únicamente la consola: mostrárselo al equivocado sería filtrar datos de otro.
     """
-    if original is not None:
-        return original.cliente_id
-    if responde_a:
-        # Enviado antes de que existiera este registro.
-        envio = (
-            db.query(WhatsappEnvio)
-            .filter(WhatsappEnvio.mensaje_id == responde_a)
-            .order_by(WhatsappEnvio.id.desc())
-            .first()
-        )
-        if envio is not None:
-            return envio.cliente_id
-    if not numero:
+    if not mensaje_id:
         return None
-    candidatos = repo.clientes_que_escribieron(
-        numero, datetime.now(timezone.utc) - VENTANA_CONVERSACION
+    envio = (
+        db.query(WhatsappEnvio)
+        .filter(WhatsappEnvio.mensaje_id == mensaje_id)
+        .order_by(WhatsappEnvio.id.desc())
+        .first()
     )
-    return candidatos[0] if len(candidatos) == 1 else None
+    return envio.cliente_id if envio is not None else None
 
 
 @_solo_registro
 def actualizar_estado(
-    db, mensaje_id: str, estado: str, *,
+    db, mensaje_id: str, estado: str, *, cliente_id: Optional[int],
     codigo: Optional[str] = None, motivo: Optional[str] = None,
 ) -> None:
-    """Aviso de entrega. Un mensaje que no está registrado se ignora.
+    """Aviso de entrega. Un mensaje que no está registrado, o que no es del estudio
+    dueño del webhook (`cliente_id`, como en `registrar_recibido`), se ignora.
 
     Va como un solo UPDATE condicionado y no leyendo la fila primero: "entregado"
     y "leído" pueden llegar a la vez en dos peticiones.
@@ -198,6 +198,10 @@ def actualizar_estado(
     desde = _DESDE.get(estado)
     if not mensaje_id or desde is None:
         return
+    if cliente_id is None:
+        cliente_id = _cliente_de_la_plataforma(db, mensaje_id)
+        if cliente_id is None:
+            return
     cambios = {
         WhatsappLog.estado: estado,
         WhatsappLog.fecha_actualizacion: datetime.now(timezone.utc),
@@ -209,6 +213,8 @@ def actualizar_estado(
             WhatsappLog.error_motivo: motivo or "El proveedor no pudo entregar el mensaje",
         })
     db.query(WhatsappLog).filter(
-        WhatsappLog.mensaje_id == mensaje_id, WhatsappLog.estado.in_(desde)
+        WhatsappLog.mensaje_id == mensaje_id,
+        WhatsappLog.cliente_id == cliente_id,
+        WhatsappLog.estado.in_(desde),
     ).update(cambios, synchronize_session=False)
     db.commit()

@@ -4,6 +4,8 @@ import { FormsModule } from '@angular/forms';
 import { EstadoDiarioService } from '../../services/estado-diario.service';
 import { NotificationService } from '@core/services/notification.service';
 import { AuthService } from '@core/services/auth.service';
+import { EstadoWhatsapp } from '@core/models/configuracion-whatsapp.model';
+import { ConfiguracionWhatsappService } from '../../../whatsapp/configuracion-whatsapp.service';
 import { NivelRecordatorio } from '@core/models/estado-diario.model';
 
 /** Hora sugerida del WhatsApp: media mañana, dentro del horario de tribunales.
@@ -61,6 +63,16 @@ const HORA_WHATSAPP_POR_DEFECTO = '09:00';
             </label>
 
             @if (notificarWhatsapp) {
+              @if (whatsapp(); as w) {
+                @if (!w.disponible) {
+                  <div class="alert-warning text-sm">
+                    <span>
+                      {{ w.motivo }}: el recordatorio se guarda, pero el aviso no se enviará mientras
+                      el estudio no tenga su WhatsApp activo.
+                    </span>
+                  </div>
+                }
+              }
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label class="form-label" for="wa-telefono">Teléfono</label>
@@ -95,6 +107,7 @@ export class RecordatorioModalComponent {
   private service = inject(EstadoDiarioService);
   private notification = inject(NotificationService);
   private auth = inject(AuthService);
+  private configuracionWhatsapp = inject(ConfiguracionWhatsappService);
 
   private _movimientoId: number | null = null;
 
@@ -113,6 +126,8 @@ export class RecordatorioModalComponent {
   @Output() guardado = new EventEmitter<void>();
 
   saving = signal(false);
+  /** Si el estudio puede enviar por WhatsApp; null mientras no se sabe. */
+  whatsapp = signal<EstadoWhatsapp | null>(null);
 
   nivel: NivelRecordatorio = 'bajo';
   detalle = '';
@@ -129,6 +144,10 @@ export class RecordatorioModalComponent {
     this.notificarWhatsapp = false;
     this.telefono = this.auth.user()?.telefono ?? '';
     this.horaWhatsapp = HORA_WHATSAPP_POR_DEFECTO;
+    this.configuracionWhatsapp.estado().subscribe({
+      next: (e) => this.whatsapp.set(e),
+      error: () => this.whatsapp.set(null),
+    });
   }
 
   /** Fecha del recordatorio en formato chileno, para el texto de ayuda. */

@@ -6,7 +6,7 @@ import {
   ConfiguracionTransbank,
   ConfiguracionTransbankUpdate,
 } from '@core/models/configuracion-transbank.model';
-import { OperacionResponse } from '@core/models/configuracion-whatsapp.model';
+import { OperacionResponse } from '@core/models/operacion.model';
 
 @Injectable({ providedIn: 'root' })
 export class ConfiguracionTransbankService {

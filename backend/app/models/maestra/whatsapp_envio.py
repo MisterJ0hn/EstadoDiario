@@ -8,25 +8,16 @@ from app.core.database import BaseMaestra
 
 
 class WhatsappEnvio(BaseMaestra):
-    """A qué cliente pertenece cada mensaje de WhatsApp que salió por la Cloud API de Meta.
+    """De qué cliente es cada mensaje que salió por la ANTIGUA cuenta de la plataforma.
 
-    Existe por el webhook `/api/v1/estado-diario/request-wa`, que es público:
-    quien llama es Meta y no trae un JWT, así que no hay de dónde sacar el
-    tenant. El recordatorio vive en `estado_diario_agenda.whatsapp_mensaje_id` de
-    la base de UN cliente, y sin saber cuál no se puede ni empezar a buscarlo.
+    **Ya no se escribe.** Hoy cada estudio envía con su cuenta y su webhook lo
+    identifica (`ConfiguracionWhatsapp.webhook_clave`). Cuando había un solo número para
+    todos, el callback no decía de quién era y esta tabla lo respondía a partir del id
+    del mensaje.
 
-    Es una tabla NUEVA (`whatsapp_mensaje`) y no la antigua `whatsapp_envio`: esa
-    guardaba SIDs de Twilio en una columna NOT NULL de 64 caracteres, y un id de
-    Meta ni siquiera cabe. La antigua queda sin usar.
-
-    Con un solo número de WhatsApp para todos los estudios (la fila global de
-    `configuracion_whatsapp`), el callback tampoco ayuda: trae el número del
-    SaaS y el teléfono del abogado. Lo único que identifica el mensaje es su id,
-    y por eso se anota acá al enviarlo.
-
-    Vive en la base principal justamente porque la pregunta que responde es
-    "¿en qué base está esto?": guardarla en la base del cliente sería el mismo
-    problema de nuevo.
+    Se conserva para las respuestas a esos mensajes, que siguen llegando a las URL
+    antiguas, y es también su límite: por ahí solo se puede tocar lo que está acá, nunca
+    un mensaje enviado con la cuenta de un estudio.
     """
 
     __tablename__ = "whatsapp_mensaje"

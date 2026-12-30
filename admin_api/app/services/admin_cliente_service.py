@@ -185,6 +185,7 @@ class AdminClienteService:
                 nombre=datos.nombre,
                 apellido=datos.apellido,
                 activo=datos.activo,
+                puede_configurar_whatsapp=datos.puede_configurar_whatsapp,
                 # La clave la escribió el administrador de la plataforma, no la
                 # persona: entra con ella y la cambia de inmediato.
                 debe_cambiar_password=True,
@@ -251,6 +252,8 @@ class AdminClienteService:
             usuario.apellido = datos.apellido
             usuario.telefono = datos.telefono
             usuario.activo = datos.activo
+            if datos.puede_configurar_whatsapp is not None:
+                usuario.puede_configurar_whatsapp = datos.puede_configurar_whatsapp
             self._sincronizar_ruts(usuario, datos.ruts)
 
             if datos.password:

@@ -1,13 +1,11 @@
-"""WhatsApp por la Cloud API de Meta: envío, firma del webhook y ruteo por cliente.
+"""WhatsApp: envío con la cuenta de cada estudio, autenticación de los webhooks y a qué
+base se entra con cada callback.
 
-El webhook `/api/v1/estado-diario/request-wa` es público —quien llama es Meta, que
-no manda ningún token— así que no puede sacar el tenant de un JWT como el resto del
-backend. Lo resuelve por el id del mensaje, y buena parte de estos tests tratan de
-eso: que el id se anote al enviar, y que al volver se traduzca al cliente correcto.
+Los webhooks son públicos —quien llama es el proveedor, que no manda ningún token—, así
+que el estudio sale de la clave de la URL. Lo de las URL antiguas (una para todos, con el
+estudio deducido del id del mensaje) también se prueba acá.
 
-No tocan PostgreSQL ni la red: las sesiones y `requests` van simulados. Lo que se
-prueba es la decisión de a qué base ir y lo que se le manda a Meta, no que
-SQLAlchemy sepa escribir.
+No tocan PostgreSQL ni la red: las sesiones y `requests` van simulados.
 """
 
 import hashlib
@@ -22,15 +20,18 @@ import pytest
 from app.core.crypto import cifrar
 from app.core.exceptions import ForbiddenException
 from app.models.maestra.whatsapp_envio import WhatsappEnvio
-from app.services import whatsapp_log_service, whatsapp_service, whatsapp_webhook_service
+from app.services import whatsapp_log_service, whatsapp_proveedores, whatsapp_webhook_service
 from app.services.estado_diario_service import EstadoDiarioService
-from app.services.whatsapp_service import (
+from app.services.whatsapp_proveedores import (
     ErrorMeta,
     MetaWhatsappClient,
-    WhatsappService,
     normalizar_telefono,
+)
+from app.services.whatsapp_service import (
+    WhatsappService,
     token_de_verificacion_valido,
     validar_firma_meta,
+    validar_firma_twilio,
 )
 
 CLIENTE_ID = 7
@@ -48,7 +49,12 @@ def _sin_registro():
 
 def _config(**cambios):
     datos = dict(
+        cliente_id=CLIENTE_ID,
         activo=True,
+        activado_en=None,
+        webhook_clave="clave-del-estudio",
+        webhook_secreto_cifrado=cifrar("secreto-whapi"),
+        whapi_token_cifrado=cifrar("token-whapi"),
         meta_token_cifrado=cifrar("token-meta"),
         meta_phone_number_id="1234567890",
         meta_verify_token_cifrado=cifrar("mi-verify-token"),
@@ -86,7 +92,7 @@ def _servicio(agenda, config=None):
     db, db_maestra = MagicMock(), MagicMock()
     servicio = WhatsappService(db, db_maestra, CLIENTE_ID)
     servicio.config_repo = MagicMock()
-    servicio.config_repo.get_or_create.return_value = config or _config()
+    servicio.config_repo.find_by_cliente.return_value = config or _config()
     servicio.agenda_repo = MagicMock()
     servicio.agenda_repo.find_pendientes_whatsapp.return_value = [agenda]
     return servicio, db, db_maestra
@@ -111,7 +117,7 @@ def test_el_envio_arma_la_plantilla_con_variables_y_payload_de_los_botones():
     agenda = _agenda_pendiente()
     servicio, _, _ = _servicio(agenda)
 
-    with patch.object(whatsapp_service.requests, "request", return_value=_respuesta_meta()) as llamada:
+    with patch.object(whatsapp_proveedores.requests, "request", return_value=_respuesta_meta()) as llamada:
         servicio.enviar_pendientes()
 
     args, kwargs = llamada.call_args
@@ -137,56 +143,56 @@ def test_sin_botones_configurados_no_se_mandan_componentes_de_boton():
     agenda = _agenda_pendiente()
     servicio, _, _ = _servicio(agenda, _config(plantilla_botones=None))
 
-    with patch.object(whatsapp_service.requests, "request", return_value=_respuesta_meta()) as llamada:
+    with patch.object(whatsapp_proveedores.requests, "request", return_value=_respuesta_meta()) as llamada:
         servicio.enviar_pendientes()
 
     componentes = llamada.call_args.kwargs["json"]["template"]["components"]
     assert [c["type"] for c in componentes] == ["body"]
 
 
-def test_al_enviar_se_anota_el_id_contra_su_cliente():
-    """Sin esta fila el webhook no tendría de dónde sacar el tenant.
-
-    Es el único momento en que el sistema sabe, a la vez, el id que Meta acaba de
-    asignar y de qué cliente es la base que se está recorriendo.
-    """
+def test_al_enviar_se_busca_la_cuenta_del_propio_estudio_y_se_guarda_el_id():
     agenda = _agenda_pendiente()
-    servicio, db, db_maestra = _servicio(agenda)
-
-    with patch.object(whatsapp_service.requests, "request", return_value=_respuesta_meta()):
+    servicio, db, _ = _servicio(agenda)
+    with patch.object(whatsapp_proveedores.requests, "request", return_value=_respuesta_meta()):
         resultado = servicio.enviar_pendientes()
 
+    servicio.config_repo.find_by_cliente.assert_called_once_with(CLIENTE_ID)
     assert resultado["enviados"] == 1
-    assert agenda.enviado is True
-    assert agenda.whatsapp_mensaje_id == WAMID
-    assert agenda.mensaje_error is None
-
-    anotados = [
-        fila
-        for (fila,), _ in db_maestra.add.call_args_list
-        if isinstance(fila, WhatsappEnvio)
-    ]
-    assert len(anotados) == 1, "el envío no quedó anotado en la base principal"
-    assert anotados[0].mensaje_id == WAMID
-    assert anotados[0].cliente_id == CLIENTE_ID
-    assert anotados[0].agenda_id == agenda.id
-    db_maestra.commit.assert_called_once()
+    assert (agenda.enviado, agenda.whatsapp_mensaje_id) == (True, WAMID)
+    db.commit.assert_called()
 
 
-def test_si_falla_anotar_el_indice_el_envio_no_se_reporta_como_fallido():
-    """El mensaje ya salió: marcar la corrida como fallida haría que el job
-    reintentara y el abogado recibiera el recordatorio dos veces. El hueco lo
-    cubre el respaldo por recorrido del webhook."""
-    agenda = _agenda_pendiente()
-    servicio, _, db_maestra = _servicio(agenda)
-    db_maestra.commit.side_effect = RuntimeError("base principal caída")
-
-    with patch.object(whatsapp_service.requests, "request", return_value=_respuesta_meta()):
+def test_sin_cuenta_propia_no_se_envia_nada_ni_se_busca_otra():
+    """No hay cuenta de la plataforma como respaldo."""
+    servicio, _, db_maestra = _servicio(_agenda_pendiente())
+    servicio.config_repo.find_by_cliente.return_value = None
+    with patch.object(whatsapp_proveedores.requests, "request") as llamada:
         resultado = servicio.enviar_pendientes()
 
-    assert resultado["exito"] is True
-    assert resultado["enviados"] == 1
-    db_maestra.rollback.assert_called_once()
+    llamada.assert_not_called()
+    servicio.agenda_repo.find_pendientes_whatsapp.assert_not_called()
+    servicio.config_repo.find_antigua_plataforma.assert_not_called()
+    assert resultado == {"exito": True, "mensaje": "WhatsApp sin configurar", "procesados": 0}
+
+
+def test_cada_mensaje_se_confirma_antes_de_enviar_el_siguiente():
+    """Si la corrida se corta, lo que ya salió no puede volver a salir."""
+    primero, segundo = _agenda_pendiente(), _agenda_pendiente()
+    servicio, db, _ = _servicio(primero)
+    servicio.agenda_repo.find_pendientes_whatsapp.return_value = [primero, segundo]
+    confirmados = []
+    db.commit.side_effect = lambda: confirmados.append((primero.enviado, segundo.enviado))
+    with patch.object(whatsapp_proveedores.requests, "request", return_value=_respuesta_meta()):
+        servicio.enviar_pendientes()
+    assert confirmados == [(True, False), (True, True)]
+
+
+def test_lo_que_vencio_antes_de_activar_no_se_envia():
+    activado = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    servicio, _, _ = _servicio(_agenda_pendiente(), _config(activado_en=activado))
+    with patch.object(whatsapp_proveedores.requests, "request", return_value=_respuesta_meta()):
+        servicio.enviar_pendientes()
+    assert servicio.agenda_repo.find_pendientes_whatsapp.call_args.kwargs == {"desde": activado}
 
 
 def test_un_error_de_meta_queda_en_el_recordatorio_y_no_lo_marca_enviado():
@@ -197,7 +203,7 @@ def test_un_error_de_meta_queda_en_el_recordatorio_y_no_lo_marca_enviado():
         "code": 132001, "error_data": {"details": "template not found"},
     }})
 
-    with patch.object(whatsapp_service.requests, "request", return_value=error):
+    with patch.object(whatsapp_proveedores.requests, "request", return_value=error):
         resultado = servicio.enviar_pendientes()
 
     assert resultado["errores"] == 1
@@ -213,8 +219,8 @@ def test_una_red_caida_es_un_error_del_recordatorio_no_de_la_corrida():
     servicio, _, _ = _servicio(agenda)
 
     with patch.object(
-        whatsapp_service.requests, "request",
-        side_effect=whatsapp_service.requests.ConnectionError("sin red"),
+        whatsapp_proveedores.requests, "request",
+        side_effect=whatsapp_proveedores.requests.ConnectionError("sin red"),
     ):
         resultado = servicio.enviar_pendientes()
 
@@ -228,7 +234,7 @@ def test_sin_telefono_valido_no_se_llama_a_meta():
     agenda.whatsapp_telefono = "sin número"
     servicio, _, _ = _servicio(agenda)
 
-    with patch.object(whatsapp_service.requests, "request") as llamada:
+    with patch.object(whatsapp_proveedores.requests, "request") as llamada:
         resultado = servicio.enviar_pendientes()
 
     llamada.assert_not_called()
@@ -237,7 +243,6 @@ def test_sin_telefono_valido_no_se_llama_a_meta():
 
 
 @pytest.mark.parametrize("cambios, motivo", [
-    ({"activo": False}, "desactivado"),
     ({"meta_token_cifrado": None}, "token"),
     ({"meta_phone_number_id": None}, "Phone Number ID"),
     ({"plantilla_nombre": None}, "plantilla"),
@@ -246,7 +251,7 @@ def test_configuracion_incompleta_no_envia_nada(cambios, motivo):
     agenda = _agenda_pendiente()
     servicio, _, _ = _servicio(agenda, _config(**cambios))
 
-    with patch.object(whatsapp_service.requests, "request") as llamada:
+    with patch.object(whatsapp_proveedores.requests, "request") as llamada:
         resultado = servicio.enviar_pendientes()
 
     llamada.assert_not_called()
@@ -254,9 +259,17 @@ def test_configuracion_incompleta_no_envia_nada(cambios, motivo):
     assert motivo in resultado["mensaje"]
 
 
+def test_desactivado_no_envia_y_no_cuenta_como_error_de_la_corrida():
+    servicio, _, _ = _servicio(_agenda_pendiente(), _config(activo=False))
+    with patch.object(whatsapp_proveedores.requests, "request") as llamada:
+        resultado = servicio.enviar_pendientes()
+    llamada.assert_not_called()
+    assert resultado["exito"] is True and "desactivado" in resultado["mensaje"]
+
+
 def test_probar_conexion_lee_el_numero_emisor_sin_enviar():
     respuesta = _respuesta_meta(200, {"display_phone_number": "+56 9 2222 2222", "verified_name": "Estudio"})
-    with patch.object(whatsapp_service.requests, "request", return_value=respuesta) as llamada:
+    with patch.object(whatsapp_proveedores.requests, "request", return_value=respuesta) as llamada:
         texto = MetaWhatsappClient(_config()).probar()
 
     assert texto == "+56 9 2222 2222 (Estudio)"
@@ -266,7 +279,7 @@ def test_probar_conexion_lee_el_numero_emisor_sin_enviar():
 
 def test_probar_conexion_con_token_malo_devuelve_el_motivo_de_meta():
     respuesta = _respuesta_meta(401, {"error": {"message": "Invalid OAuth access token.", "code": 190}})
-    with patch.object(whatsapp_service.requests, "request", return_value=respuesta):
+    with patch.object(whatsapp_proveedores.requests, "request", return_value=respuesta):
         with pytest.raises(ErrorMeta, match="Invalid OAuth access token"):
             MetaWhatsappClient(_config()).probar()
 
@@ -274,20 +287,11 @@ def test_probar_conexion_con_token_malo_devuelve_el_motivo_de_meta():
 # ── Webhook: verificación de la URL y firma ───────────────
 
 
-def _db_con_config(config):
-    db_maestra = MagicMock()
-    return db_maestra, patch.object(
-        whatsapp_service, "ConfiguracionWhatsappRepository",
-        return_value=MagicMock(get_or_create=MagicMock(return_value=config)),
-    )
-
-
 def test_el_get_de_verificacion_devuelve_el_desafio_con_el_token_correcto():
-    db_maestra, parche = _db_con_config(_config())
-    with parche:
-        assert whatsapp_webhook_service.verificar_suscripcion(
-            db_maestra, "subscribe", "mi-verify-token", "1158201444"
-        ) == "1158201444"
+    config = _config()
+    assert whatsapp_webhook_service.verificar_suscripcion(
+        config, "subscribe", "mi-verify-token", "1158201444"
+    ) == "1158201444"
 
 
 @pytest.mark.parametrize("modo, token", [
@@ -297,16 +301,15 @@ def test_el_get_de_verificacion_devuelve_el_desafio_con_el_token_correcto():
     (None, "mi-verify-token"),
 ])
 def test_el_get_de_verificacion_rechaza_token_o_modo_incorrecto(modo, token):
-    db_maestra, parche = _db_con_config(_config())
-    with parche, pytest.raises(ForbiddenException):
-        whatsapp_webhook_service.verificar_suscripcion(db_maestra, modo, token, "123")
+    config = _config()
+    with pytest.raises(ForbiddenException):
+        whatsapp_webhook_service.verificar_suscripcion(config, modo, token, "123")
 
 
 def test_sin_verify_token_guardado_nada_pasa_la_verificacion():
-    db_maestra, parche = _db_con_config(_config(meta_verify_token_cifrado=None))
-    with parche:
-        assert token_de_verificacion_valido(db_maestra, "") is False
-        assert token_de_verificacion_valido(db_maestra, "cualquiera") is False
+    config = _config(meta_verify_token_cifrado=None)
+    assert token_de_verificacion_valido(config, "") is False
+    assert token_de_verificacion_valido(config, "cualquiera") is False
 
 
 def _firmar(cuerpo: bytes, secreto: str = APP_SECRET) -> str:
@@ -315,37 +318,34 @@ def _firmar(cuerpo: bytes, secreto: str = APP_SECRET) -> str:
 
 def test_firma_valida_sobre_el_cuerpo_exacto():
     cuerpo = b'{"object":"whatsapp_business_account"}'
-    db_maestra, parche = _db_con_config(_config())
-    with parche:
-        assert validar_firma_meta(db_maestra, cuerpo, _firmar(cuerpo)) is None
+    config = _config()
+    assert validar_firma_meta(config, cuerpo, _firmar(cuerpo)) is None
 
 
 def test_firma_de_otro_secreto_o_cuerpo_alterado_se_rechaza():
     cuerpo = b'{"a":1}'
-    db_maestra, parche = _db_con_config(_config())
-    with parche:
-        assert validar_firma_meta(db_maestra, cuerpo, _firmar(cuerpo, "otro")) is not None
-        assert validar_firma_meta(db_maestra, cuerpo + b" ", _firmar(cuerpo)) is not None
-        assert validar_firma_meta(db_maestra, cuerpo, None) == "Falta la cabecera X-Hub-Signature-256"
+    config = _config()
+    assert validar_firma_meta(config, cuerpo, _firmar(cuerpo, "otro")) is not None
+    assert validar_firma_meta(config, cuerpo + b" ", _firmar(cuerpo)) is not None
+    assert validar_firma_meta(config, cuerpo, None) == "Falta la cabecera X-Hub-Signature-256"
 
 
 def test_sin_app_secret_o_con_la_validacion_apagada_no_se_exige_firma():
     """Sin el secreto no hay contra qué comparar: rechazarlo todo dejaría el
     webhook mudo (los botones dejarían de hacer efecto sin dejar rastro)."""
     for cambios in ({"meta_app_secret_cifrado": None}, {"validar_firma_webhook": False}):
-        db_maestra, parche = _db_con_config(_config(**cambios))
-        with parche:
-            assert validar_firma_meta(db_maestra, b"{}", None) is None
+        config = _config(**cambios)
+        assert validar_firma_meta(config, b"{}", None) is None
 
 
 def test_un_callback_con_firma_falsa_no_abre_ninguna_base_de_cliente():
     """Primero la firma, después el cliente: un callback falso no puede hacernos
     recorrer las bases de los estudios."""
-    db_maestra, parche = _db_con_config(_config())
-    with parche, patch.object(whatsapp_webhook_service, "sesion_tenant") as sesion, \
+    config = _config()
+    with patch.object(whatsapp_webhook_service, "sesion_tenant") as sesion, \
             patch.object(whatsapp_webhook_service, "_resolver_cliente") as resolver:
         with pytest.raises(ForbiddenException):
-            whatsapp_webhook_service.procesar_callback(db_maestra, b"{}", "sha256=falsa")
+            whatsapp_webhook_service.procesar_callback(MagicMock(), config, b"{}", "sha256=falsa")
 
     resolver.assert_not_called()
     sesion.assert_not_called()
@@ -398,32 +398,30 @@ def test_ignora_estados_de_entrega_texto_libre_y_mensajes_sin_contexto():
 
 
 def test_un_callback_de_estado_responde_ok_sin_tocar_ninguna_base():
-    db_maestra, parche = _db_con_config(_config(validar_firma_webhook=False))
+    config = _config(validar_firma_webhook=False)
     cuerpo = json.dumps(_callback(estados=[{"id": WAMID, "status": "read"}])).encode()
-    with parche, patch.object(whatsapp_webhook_service, "_resolver_cliente") as resolver:
-        resultado = whatsapp_webhook_service.procesar_callback(db_maestra, cuerpo, None)
+    with patch.object(whatsapp_webhook_service, "_resolver_cliente") as resolver:
+        resultado = whatsapp_webhook_service.procesar_callback(MagicMock(), config, cuerpo, None)
 
     assert resultado["exito"] is True
     resolver.assert_not_called()
 
 
 def test_un_cuerpo_que_no_es_json_responde_ok_para_que_meta_no_reintente():
-    db_maestra, parche = _db_con_config(_config(validar_firma_webhook=False))
-    with parche:
-        assert whatsapp_webhook_service.procesar_callback(db_maestra, b"no es json", None)["exito"] is True
+    config = _config(validar_firma_webhook=False)
+    assert whatsapp_webhook_service.procesar_callback(MagicMock(), config, b"no es json", None)["exito"] is True
 
 
 def test_el_boton_se_delega_en_la_base_del_cliente_resuelto():
-    db_maestra, parche = _db_con_config(_config())
+    config = _config()
     cuerpo = json.dumps(_callback(_boton_plantilla("Resuelto", "0"))).encode()
     servicio = MagicMock()
     servicio.return_value.webhook_whatsapp.return_value = {"exito": True, "mensaje": "resuelto"}
 
-    with parche, \
-            patch.object(whatsapp_webhook_service, "_resolver_cliente", return_value="guid-del-7"), \
+    with patch.object(whatsapp_webhook_service, "_resolver_cliente", return_value="guid-del-7"), \
             patch.object(whatsapp_webhook_service, "sesion_tenant") as sesion, \
             patch.object(whatsapp_webhook_service, "EstadoDiarioService", servicio):
-        resultado = whatsapp_webhook_service.procesar_callback(db_maestra, cuerpo, _firmar(cuerpo))
+        resultado = whatsapp_webhook_service.procesar_callback(MagicMock(), config, cuerpo, _firmar(cuerpo))
 
     sesion.assert_called_once_with("guid-del-7")
     servicio.return_value.webhook_whatsapp.assert_called_once()
@@ -432,10 +430,10 @@ def test_el_boton_se_delega_en_la_base_del_cliente_resuelto():
 
 
 def test_un_mensaje_que_nadie_reconoce_responde_ok():
-    db_maestra, parche = _db_con_config(_config(validar_firma_webhook=False))
+    config = _config(validar_firma_webhook=False)
     cuerpo = json.dumps(_callback(_boton_plantilla())).encode()
-    with parche, patch.object(whatsapp_webhook_service, "_resolver_cliente", return_value=None):
-        resultado = whatsapp_webhook_service.procesar_callback(db_maestra, cuerpo, None)
+    with patch.object(whatsapp_webhook_service, "_resolver_cliente", return_value=None):
+        resultado = whatsapp_webhook_service.procesar_callback(MagicMock(), config, cuerpo, None)
 
     assert resultado["exito"] is True
     assert WAMID in resultado["mensaje"]
@@ -489,139 +487,85 @@ def test_un_boton_sin_duracion_no_hace_nada_y_responde_ok():
     postergar.assert_not_called()
 
 
-# ── Al volver: el id se traduce al cliente correcto ───────
+# ── A qué base se entra ───────────────────────────────────
 
 
-def test_el_id_anotado_resuelve_su_cliente_sin_recorrer_nada():
-    """El camino normal: una consulta a la base principal y listo."""
-    db_maestra = MagicMock()
-    consulta = db_maestra.query.return_value.filter.return_value.order_by.return_value
-    consulta.first.return_value = WhatsappEnvio(
-        mensaje_id=WAMID, cliente_id=CLIENTE_ID, fecha_envio=datetime.now(timezone.utc)
+def _cliente(cliente_id=CLIENTE_ID, estado="listo"):
+    return SimpleNamespace(
+        cliente_id=cliente_id, guid=f"guid-del-{cliente_id}", estado_aprovisionamiento=estado
     )
 
+
+def _resolver(cliente_id, envio=None, cliente=None):
+    db_maestra = MagicMock()
+    db_maestra.query.return_value.filter.return_value.order_by.return_value.first.return_value = envio
     with patch.object(whatsapp_webhook_service, "ClienteRepository") as Repo:
-        Repo.return_value.find_by_id.return_value = SimpleNamespace(guid="guid-del-7")
-        with patch.object(whatsapp_webhook_service, "_buscar_recorriendo_clientes") as recorrido:
-            guid = whatsapp_webhook_service._resolver_cliente(db_maestra, WAMID)
+        Repo.return_value.find_by_id.side_effect = lambda id_: cliente or _cliente(id_)
+        guid = whatsapp_webhook_service._resolver_cliente(db_maestra, cliente_id, WAMID)
+    return guid, db_maestra
 
+
+def test_el_webhook_de_un_estudio_solo_entra_a_su_base():
+    """Aunque el id del mensaje sea de otro: el índice ni se consulta."""
+    ajeno = WhatsappEnvio(mensaje_id=WAMID, cliente_id=99)
+    guid, db_maestra = _resolver(CLIENTE_ID, envio=ajeno)
     assert guid == "guid-del-7"
-    recorrido.assert_not_called()
+    db_maestra.query.assert_not_called()
 
 
-def test_un_id_sin_anotar_se_busca_recorriendo_los_clientes():
-    """Si el índice no tiene el mensaje (el commit a la base principal falló al
-    enviar) el botón tiene que seguir funcionando."""
-    db_maestra = MagicMock()
-    db_maestra.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
-
-    with patch.object(whatsapp_webhook_service, "_buscar_recorriendo_clientes") as recorrido:
-        recorrido.return_value = "guid-encontrado"
-        guid = whatsapp_webhook_service._resolver_cliente(db_maestra, WAMID)
-
-    assert guid == "guid-encontrado"
-    recorrido.assert_called_once_with(db_maestra, WAMID)
+def test_la_url_antigua_usa_el_indice_y_nada_mas():
+    guid, _ = _resolver(None, envio=WhatsappEnvio(mensaje_id=WAMID, cliente_id=3))
+    assert guid == "guid-del-3"
+    # Un mensaje enviado con la cuenta de un estudio no está en el índice.
+    assert _resolver(None, envio=None)[0] is None
 
 
-def test_el_recorrido_anota_el_id_que_encontro():
-    """Para que cada mensaje pague el recorrido una sola vez."""
-    cliente = SimpleNamespace(
-        cliente_id=CLIENTE_ID, guid="guid-del-7", estado_aprovisionamiento="listo"
-    )
-    db_maestra = MagicMock()
-
-    with patch.object(whatsapp_webhook_service, "ClienteRepository") as Repo, \
-            patch.object(whatsapp_webhook_service, "sesion_tenant"), \
-            patch.object(whatsapp_webhook_service, "EstadoDiarioAgendaRepository") as AgendaRepo:
-        Repo.return_value.find_activos.return_value = [cliente]
-        AgendaRepo.return_value.find_by_mensaje_id.return_value = SimpleNamespace(id=42)
-        guid = whatsapp_webhook_service._buscar_recorriendo_clientes(db_maestra, WAMID)
-
-    assert guid == "guid-del-7"
-    anotados = [
-        fila
-        for (fila,), _ in db_maestra.add.call_args_list
-        if isinstance(fila, WhatsappEnvio)
-    ]
-    assert len(anotados) == 1
-    assert anotados[0].mensaje_id == WAMID
-    assert anotados[0].cliente_id == CLIENTE_ID
-
-
-def test_un_cliente_a_medio_aprovisionar_no_se_consulta():
-    """Su base puede ni existir: abrirla sería un error de conexión por cada
-    callback, y encima de un cliente que no tiene nada que ver."""
-    cliente = SimpleNamespace(
-        cliente_id=3, guid="guid-a-medias", estado_aprovisionamiento="creando"
-    )
-    db_maestra = MagicMock()
-
-    with patch.object(whatsapp_webhook_service, "ClienteRepository") as Repo, \
-            patch.object(whatsapp_webhook_service, "sesion_tenant") as sesion:
-        Repo.return_value.find_activos.return_value = [cliente]
-        guid = whatsapp_webhook_service._buscar_recorriendo_clientes(db_maestra, WAMID)
-
-    assert guid is None
-    sesion.assert_not_called()
-
-
-def test_una_base_caida_no_corta_la_busqueda_en_los_demas():
-    """El callback puede ser de otro estudio; que uno esté caído no es motivo
-    para dejarlo sin respuesta."""
-    caido = SimpleNamespace(cliente_id=1, guid="guid-caido", estado_aprovisionamiento="listo")
-    bueno = SimpleNamespace(cliente_id=2, guid="guid-bueno", estado_aprovisionamiento="listo")
-    db_maestra = MagicMock()
-
-    def abrir(guid):
-        if guid == "guid-caido":
-            raise RuntimeError("no se pudo conectar")
-        return MagicMock()
-
-    with patch.object(whatsapp_webhook_service, "ClienteRepository") as Repo, \
-            patch.object(whatsapp_webhook_service, "sesion_tenant", side_effect=abrir), \
-            patch.object(whatsapp_webhook_service, "EstadoDiarioAgendaRepository") as AgendaRepo:
-        Repo.return_value.find_activos.return_value = [caido, bueno]
-        AgendaRepo.return_value.find_by_mensaje_id.return_value = SimpleNamespace(id=42)
-        guid = whatsapp_webhook_service._buscar_recorriendo_clientes(db_maestra, WAMID)
-
-    assert guid == "guid-bueno"
+def test_un_cliente_a_medio_aprovisionar_no_se_abre():
+    assert _resolver(CLIENTE_ID, cliente=_cliente(estado="creando"))[0] is None
 
 
 # ── La ruta real: el GET de verificación tiene que llegar a su handler ──
 
 
-def test_el_get_de_verificacion_no_lo_captura_la_ruta_con_parametro():
-    """Regresión: `GET /{estado_diario_id}` exige sesión y captura cualquier path de
-    un segmento. Si `/request-wa` se declara después, Meta recibe 403 "Not
-    authenticated" y muestra "No se pudo validar la URL de devolución de llamada".
-    Por eso se prueba con una petición real y no mirando las dependencias."""
+def test_las_rutas_publicas_llegan_a_su_handler_sin_sesion():
+    """Con una petición real y no mirando las dependencias: si algo exigiera sesión, Meta
+    vería 403 "Not authenticated" y no podría validar la URL."""
     from fastapi.testclient import TestClient
 
+    from app.api.v1.endpoints import whatsapp_webhook
     from app.core.database import get_db_maestra
     from app.main import app
 
+    repo = MagicMock()
+    repo.return_value.find_by_clave.side_effect = (
+        lambda clave: _config() if clave == "clave-del-estudio" else None
+    )
     app.dependency_overrides[get_db_maestra] = lambda: MagicMock()
     try:
-        repo = MagicMock()
-        repo.return_value.get_or_create.return_value = _config()
-        with patch.object(whatsapp_service, "ConfiguracionWhatsappRepository", repo):
-            cliente = TestClient(app)
-            ruta = "/api/v1/estado-diario/request-wa"
-            ok = cliente.get(ruta, params={
-                "hub.mode": "subscribe", "hub.verify_token": "mi-verify-token",
-                "hub.challenge": "1158201444",
-            })
-            mal = cliente.get(ruta, params={
-                "hub.mode": "subscribe", "hub.verify_token": "otro", "hub.challenge": "1",
-            })
+        with patch.object(whatsapp_webhook, "ConfiguracionWhatsappRepository", repo):
+            http = TestClient(app)
+            base = "/api/v1/whatsapp/webhook"
+            pedir = {"hub.mode": "subscribe", "hub.verify_token": "mi-verify-token",
+                     "hub.challenge": "1158201444"}
+            ok = http.get(f"{base}/meta/clave-del-estudio", params=pedir)
+            mal = http.get(f"{base}/meta/clave-del-estudio", params={**pedir, "hub.verify_token": "x"})
+            ajena = [http.post(f"{base}/{p}/otra", json={}).status_code for p in ("meta", "twilio", "whapi")]
+            sin_firma = [
+                http.post(f"{base}/{p}/clave-del-estudio", json={}).status_code
+                for p in ("meta", "twilio", "whapi")
+            ]
+            whapi = http.post(f"{base}/whapi/clave-del-estudio", json={"messages": []},
+                              headers={"X-Webhook-Secreto": "secreto-whapi"})
     finally:
         app.dependency_overrides.pop(get_db_maestra, None)
 
     assert ok.status_code == 200
     assert ok.text == "1158201444"  # texto plano, tal cual: sin comillas de JSON
     assert ok.headers["content-type"].startswith("text/plain")
-    assert mal.status_code == 403
-    assert "Not authenticated" not in mal.text
+    assert mal.status_code == 403 and "Not authenticated" not in mal.text
+    assert ajena == [404, 404, 404]
+    assert sin_firma == [403, 403, 403]
+    assert whapi.status_code == 200
 
 
 # ── Twilio y modo texto ──────────────────────────────────────────────────
@@ -641,13 +585,9 @@ def test_la_firma_de_twilio_valida_con_el_ejemplo_de_su_documentacion():
               "From": "+12349013030", "To": "+18005551212"}
     url = "https://mycompany.com/myapp.php?foo=1&bar=2"
     config = _config(twilio_auth_token_cifrado=cifrar("12345"))
-    with patch.object(whatsapp_service, "ConfiguracionWhatsappRepository") as repo:
-        repo.return_value.get_or_create.return_value = config
-        ok = whatsapp_service.validar_firma_twilio(
-            MagicMock(), ["http://interna/x", url], params, "0/KCTR6DLpKmkAf8muzZqo1nDgQ="
-        )
-        malo = whatsapp_service.validar_firma_twilio(MagicMock(), [url], params, "firma-falsa")
-        sin = whatsapp_service.validar_firma_twilio(MagicMock(), [url], params, None)
+    ok = validar_firma_twilio(config, ["http://interna/x", url], params, "0/KCTR6DLpKmkAf8muzZqo1nDgQ=")
+    malo = validar_firma_twilio(config, [url], params, "firma-falsa")
+    sin = validar_firma_twilio(config, [url], params, None)
     assert ok is None
     assert "inválida" in malo
     assert "Falta la cabecera" in sin
@@ -658,7 +598,7 @@ def test_enviar_en_modo_texto_con_twilio_usa_body_y_guarda_el_sid():
     servicio, db, _ = _servicio(agenda, _config(proveedor="twilio", modo_envio="texto"))
     respuesta = MagicMock(status_code=201)
     respuesta.json.return_value = {"sid": "SM123"}
-    with patch.object(whatsapp_service.requests, "request", return_value=respuesta) as llamada:
+    with patch.object(whatsapp_proveedores.requests, "request", return_value=respuesta) as llamada:
         resultado = servicio.enviar_pendientes()
     assert resultado["enviados"] == 1
     assert agenda.whatsapp_mensaje_id == "SM123"
@@ -675,7 +615,7 @@ def test_enviar_plantilla_con_twilio_manda_el_id_como_tercera_variable():
     servicio, _, _ = _servicio(agenda, _config(proveedor="twilio"))
     respuesta = MagicMock(status_code=201)
     respuesta.json.return_value = {"sid": "SM123"}
-    with patch.object(whatsapp_service.requests, "request", return_value=respuesta) as llamada:
+    with patch.object(whatsapp_proveedores.requests, "request", return_value=respuesta) as llamada:
         servicio.enviar_pendientes()
     datos = llamada.call_args.kwargs["data"]
     assert datos["ContentSid"] == "HXabc"
@@ -687,7 +627,7 @@ def test_enviar_plantilla_con_twilio_manda_el_id_como_tercera_variable():
 def test_enviar_en_modo_texto_con_meta_manda_un_mensaje_de_texto():
     agenda = _agenda_pendiente()
     servicio, db, _ = _servicio(agenda, _config(modo_envio="texto", plantilla_nombre=None))
-    with patch.object(whatsapp_service.requests, "request", return_value=_respuesta_meta()) as llamada:
+    with patch.object(whatsapp_proveedores.requests, "request", return_value=_respuesta_meta()) as llamada:
         resultado = servicio.enviar_pendientes()
     assert resultado["enviados"] == 1
     cuerpo = llamada.call_args.kwargs["json"]

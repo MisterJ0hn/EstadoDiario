@@ -748,8 +748,11 @@ frontend/src/app/
               │ 1:1
    ┌──────────┴───────────────────────────────────┐
    │ configuracion_correo   (casilla IMAP, una por cliente)
-   │ configuracion_smtp / _google / _whatsapp
+   │ configuracion_smtp / _google
    │        cliente_id NULL = fila global del sistema
+   │ configuracion_whatsapp (la cuenta de cada estudio, una por cliente;
+   │        sin fila no se envía. cliente_id NULL = la antigua de la
+   │        plataforma: ya no envía, solo valida respuestas viejas)
    └──────────────────────────────────────────────┘
 
    usuario                → administrador de la PLATAFORMA (no opera causas)
@@ -901,9 +904,12 @@ configurar la casilla son de la plataforma.
 | POST   | /api/v1/estado-diario/{id}/pendiente        | Marcar como pendiente        |
 | GET    | /api/v1/estado-diario/{id}/agendas          | Listar agendas               |
 | POST   | /api/v1/estado-diario/{id}/agenda           | Crear entrada de agenda      |
-| GET    | /api/v1/estado-diario/request-wa            | Verificación webhook Meta    |
-| POST   | /api/v1/estado-diario/request-wa            | Webhook WhatsApp (público)   |
-| POST   | /api/v1/estado-diario/request-tw            | Webhook Twilio (público)     |
+| GET    | /api/v1/whatsapp/webhook/meta/{clave}       | Verificación webhook Meta    |
+| POST   | /api/v1/whatsapp/webhook/{meta\|twilio\|whapi}/{clave} | Webhook de WhatsApp de un estudio (público) |
+| POST   | /api/v1/estado-diario/request-wa, /request-tw | Webhooks antiguos (públicos): solo respuestas a mensajes de la cuenta de la plataforma |
+| GET/PUT | /api/v1/configuracion-whatsapp             | Cuenta de WhatsApp del estudio (exige `puede_configurar_whatsapp`) |
+| POST   | /api/v1/configuracion-whatsapp/{probar-conexion\|configurar-webhook} | Prueba lo guardado / conecta el canal de Whapi |
+| GET    | /api/v1/whatsapp/estado                     | Si el estudio puede enviar, y por qué no |
 | GET    | /api/v1/whatsapp/{conversaciones\|mensajes\|resumen} | Mensajes de WhatsApp del estudio (en la consola, `/api/v1/admin/whatsapp/...`) |
 | POST   | /api/v1/causas/pjud/callback                | Callback api-pjud (público)  |
 | GET    | /api/v1/causas/cortes/pjud/por-ingreso      | Causa de Apelaciones de la cartera por número de ingreso y corte (botón "Detalle PJUD" del estado diario de Corte) |
@@ -916,87 +922,79 @@ encolar en `pjud_sincronizacion` (base principal) y el callback lo cierra
 `consultar_*`. Solo se valida que el `job_id` exista; un job `sincronizando` sin
 aviso vence a los 15 minutos.
 
-### Webhook de WhatsApp (`/api/v1/estado-diario/request-wa`)
+### WhatsApp: la cuenta es de cada estudio
 
-Recibe las respuestas de los botones de los recordatorios de WhatsApp, que salen
-por la **Cloud API de Meta**. En el panel de Meta (WhatsApp → Configuración →
-Webhook) se pega la **URL pública** del sitio (`PUBLIC_BASE_URL` + la ruta; la
-pantalla Administración → WhatsApp la muestra ya armada), el **token de
-verificación** y se suscribe el campo `messages`.
+Cada estudio envía desde **su** número y con **su** proveedor (Meta, Twilio o Whapi).
+No hay cuenta de la plataforma de respaldo: sin configuración, o con el envío
+desactivado, sus recordatorios no salen. La configura desde la app del estudio
+(`/whatsapp/configuracion`) quien tenga `usuario.puede_configurar_whatsapp`, permiso que
+se marca en la consola, en la pestaña Usuarios del cliente.
 
-- `GET`: la verificación con que Meta comprueba la URL al guardarla. Devuelve
-  `hub.challenge` si `hub.verify_token` es el configurado; por eso hay que
-  guardar la configuración **antes** de verificar en Meta.
-- `POST`: los callbacks. Es público (sin Bearer): quien llama es Meta. Lo
-  autentica la cabecera `X-Hub-Signature-256` (HMAC-SHA256 del cuerpo crudo con
-  el App Secret). Sin App Secret guardado, o con la validación apagada, no se
-  valida y se deja un aviso en el log.
-- **No lleva `get_db_tenant`.** Esa dependencia arrastra `HTTPBearer()`, que
-  responde 403 antes de entrar al handler cuando falta `Authorization` — y
-  Meta nunca la manda. Puesta ahí deja el webhook mudo y sin rastro, porque
-  la bitácora se escribe dentro del handler que no llegó a correr.
-- Por el mismo webhook llegan también los estados de entrega y los mensajes de
-  texto libre: quedan en `whatsapp_log` y se responde 200 sin hacer nada más (Meta
-  reintenta lo que contesta con error). Solo actúan las respuestas a botón (`type: button` de plantilla o
-  `interactive.button_reply`).
-- Ubica el recordatorio por `context.id` = `estado_diario_agenda.whatsapp_mensaje_id`
-  (el `wamid...` que devolvió Meta al enviar).
-- Botón "Resuelto" (se reconoce por su texto): marca el movimiento leído y
-  finaliza el recordatorio.
-- Cualquier otro botón: posterga creando un recordatorio nuevo (copia del
-  original) y finalizando el anterior. Los minutos salen del **texto** del botón
-  («Recordar en 5 min», «1 hora», «2 días»); si el texto no trae una duración, del
-  `payload` numérico. Ese payload es opcional y en Meta se fija **al enviar**, no
-  en la plantilla: sale de `configuracion_whatsapp.plantilla_botones` (p. ej.
-  `0,60,1440`, un número por botón y en el orden de la plantilla). Sin él, Meta
-  devuelve como payload el mismo texto del botón.
+**Envío.** `jobs/enviar_recordatorios_whatsapp.py` recorre los clientes cada 5 minutos,
+con un candado de PostgreSQL para que dos corridas no se superpongan. `WhatsappService`
+toma la fila de `configuracion_whatsapp` de ese cliente y confirma después de cada
+mensaje. Solo envía lo que venció desde `activado_en`: activar no dispara los atrasados.
+Un error queda en `estado_diario_agenda.mensaje_error` y se reintenta.
 
-**Envío.** `POST https://graph.facebook.com/{versión}/{phone_number_id}/messages`
-con una plantilla aprobada: cuerpo con 2 variables (rol, detalle) y un
-componente `quick_reply` por botón. En Twilio se manda además `{{3}}`, el id del
-movimiento, que su plantilla usa como id del botón. Las variables no pueden
-traer saltos de línea ni estar vacías (se normalizan). Un error de Meta queda en
-`estado_diario_agenda.mensaje_error` y el recordatorio sigue sin enviarse.
+Los proveedores están en `services/whatsapp_proveedores.py`, una clase cada uno con
+`falta`, `probar` y `enviar`; agregar otro es agregar una clase y su webhook.
 
-**Cómo sabe a qué base ir.** Sin JWT no hay guid, y con un solo número de
-WhatsApp para todos los estudios el callback tampoco trae nada que identifique
-al cliente. Por eso al enviar cada mensaje se anota `(mensaje_id → cliente)` en
-la tabla `whatsapp_mensaje` de la base principal, y el webhook resuelve el tenant
-con esa consulta. Si el id no está anotado recorre las bases de los clientes
-activos buscándolo, y anota lo que encuentra: cada mensaje paga ese recorrido una
-sola vez. Lo orquesta `app/services/whatsapp_webhook_service.py`; la lógica sobre
-la base del estudio sigue en `EstadoDiarioService.webhook_whatsapp`.
+- *Meta*: plantilla aprobada con 2 variables (rol, detalle) y un `quick_reply` por botón.
+- *Twilio*: Content SID; recibe además `{{3}}`, el id del movimiento, para el id del botón.
+- *Whapi* (<https://whapi.cloud>): no es la API oficial, funciona como un dispositivo
+  vinculado. Texto armado por el sistema y hasta 3 botones, sin plantilla que aprobar.
+
+**Webhooks.** `{PUBLIC_BASE_URL}/api/v1/whatsapp/webhook/{proveedor}/{clave}`. La `clave`
+(aleatoria, `configuracion_whatsapp.webhook_clave`) dice de qué estudio es, y el callback
+solo puede entrar a la base de ese estudio. Es un identificador, no la autenticación:
+
+| Proveedor | Se valida con | Cómo se registra |
+|---|---|---|
+| Meta | `X-Hub-Signature-256` (App Secret) y, en el GET, `hub.verify_token` | a mano; suscribir `messages`. Guardar **antes** de verificar |
+| Twilio | `X-Twilio-Signature` (Auth Token) | a mano, en «When a message comes in» |
+| Whapi | cabecera `X-Webhook-Secreto`, generada por el sistema (Whapi no firma) | botón «Configurar webhook», que conserva los demás webhooks del canal |
+
+En Meta y Twilio la validación se puede apagar; en Whapi no.
+
+- **No llevan `get_db_tenant`.** Esa dependencia arrastra `HTTPBearer()`, que
+  responde 403 antes de entrar al handler cuando falta `Authorization`, y ningún
+  proveedor la manda.
+- Orden: primero la firma, después la base del estudio. Un callback falso se rechaza sin
+  abrir ninguna conexión.
+- Whapi avisa de **todos** los chats del número. Solo se guarda lo de personas a las que
+  el estudio ya escribió; grupos, mensajes propios y desconocidos se descartan.
+- El recordatorio se ubica por el id del mensaje citado =
+  `estado_diario_agenda.whatsapp_mensaje_id`.
+- Botón "Resuelto" (se reconoce por su texto): marca el movimiento leído y finaliza el
+  recordatorio. Cualquier otro posterga: crea una copia y finaliza el anterior. Los
+  minutos salen del **texto** («Recordar en 5 min», «1 hora», «2 días»); si no trae una
+  duración, del `payload` numérico (en Meta, `plantilla_botones`, p. ej. `0,60,1440`).
+- Estados de entrega y texto libre quedan en `whatsapp_log` y se responde 200.
+
+**Webhooks antiguos.** `/estado-diario/request-wa` y `request-tw` eran de la cuenta única
+de la plataforma. Solo atienden respuestas a mensajes anotados en `whatsapp_mensaje`,
+tabla que ya no se escribe. Se pueden borrar, junto con la fila de `cliente_id NULL`,
+cuando nadie vaya a contestar un mensaje anterior al cambio.
 
 **Registro de mensajes (`whatsapp_log`).** Es lo que dibuja la pantalla WhatsApp
 —un chat por número, el gráfico por día y los filtros— en las apps de los estudios
-y en la consola. Lo escribe `whatsapp_log_service.py` para Meta y Twilio, con
+y en la consola. Lo escribe `whatsapp_log_service.py` para los tres proveedores, con
 sesión propia y sin dejar escapar errores: si falla, el envío y el webhook siguen.
 
 - *Enviado*: el proveedor aceptó el mensaje. Los avisos de entrega lo pasan a
-  entregado, leído o **erróneo**. Meta los manda solo; a Twilio se le piden con
+  entregado, leído o **erróneo**. Meta y Whapi los mandan solos; a Twilio se le piden con
   `StatusCallback`, únicamente si `PUBLIC_BASE_URL` es https.
 - *Erróneo* al enviar: una fila por recordatorio, código y día, con `intentos`. El
   cron reintenta cada 5 minutos y serían 288 filas diarias.
-- *Recibido*: botones y texto libre, sin repetir por `mensaje_id`. Un texto que no
-  contesta a un recordatorio se atribuye al estudio solo si fue el único que le
-  escribió a ese número en 24 horas; si no, queda sin estudio y lo ve solo la consola.
+- *Recibido*: botones y texto libre, sin repetir por `mensaje_id`. El estudio es
+  el dueño de la URL a la que llegó. Por las URL antiguas sale del mensaje citado; si no
+  cita uno, queda sin estudio y lo ve solo la consola.
 - **Aislamiento**: está en la base principal, así que la API de los estudios impone
   a cada consulta el `cliente_id` del token y no lo acepta como parámetro.
 - El texto es rol y detalle: la redacción de la plantilla la tiene el proveedor.
 - La borra `purgar_logs`, con el mismo plazo que la bitácora del estudio.
 - El componente `shared/components/whatsapp-chat` es una copia idéntica en
   `frontend`, `ionic_app` y `admin_app`: un cambio va en los tres.
-
-> Migración desde Twilio: `whatsapp_mensaje` es una tabla nueva (la antigua
-> `whatsapp_envio` guardaba SIDs de 64 caracteres NOT NULL y un id de Meta no
-> cabe) y `estado_diario_agenda.whatsapp_mensaje_id` es una columna nueva. Las
-> estructuras de Twilio (`twilio_sid`, `whatsapp_envio`, las columnas
-> `twilio_*` de `configuracion_whatsapp`) quedan sin usar y sin borrar. Los
-> mensajes enviados por Twilio dejaron de poder responder sus botones.
-
-El orden importa: **primero la firma, después el cliente.** Validar la firma
-solo necesita la configuración global, así que un callback falso se rechaza sin
-abrir una conexión contra la base de ningún estudio.
 
 - Las llamadas atribuidas a un cliente quedan en su `api_llamado_estado_diario`.
   Las que no se pueden atribuir (firma inválida, mensaje desconocido) quedan **solo

@@ -172,13 +172,6 @@ export const routes: Routes = [
               ).then((m) => m.GoogleConfigComponent),
           },
           {
-            path: 'whatsapp',
-            loadComponent: () =>
-              import(
-                './features/configuracion/components/whatsapp-config/whatsapp-config.component'
-              ).then((m) => m.WhatsappConfigComponent),
-          },
-          {
             path: 'transbank',
             loadComponent: () =>
               import(

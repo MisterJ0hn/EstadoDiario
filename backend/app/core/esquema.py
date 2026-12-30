@@ -124,6 +124,11 @@ COLUMNAS_NUEVAS_MAESTRA: list[tuple[str, str, str]] = [
     ("configuracion_whatsapp", "twilio_auth_token_cifrado", "TEXT"),
     ("configuracion_whatsapp", "twilio_numero_whatsapp", "VARCHAR(40)"),
     ("configuracion_whatsapp", "plantilla_content_sid", "VARCHAR(64)"),
+    # WhatsApp por estudio: su URL de webhook, Whapi y desde cuándo envía.
+    ("configuracion_whatsapp", "webhook_clave", "VARCHAR(64)"),
+    ("configuracion_whatsapp", "webhook_secreto_cifrado", "TEXT"),
+    ("configuracion_whatsapp", "whapi_token_cifrado", "TEXT"),
+    ("configuracion_whatsapp", "activado_en", "TIMESTAMPTZ"),
 ]
 
 COLUMNAS_NUEVAS_TENANT: list[tuple[str, str, str]] = [
@@ -133,6 +138,8 @@ COLUMNAS_NUEVAS_TENANT: list[tuple[str, str, str]] = [
     # Cuenta de un sistema externo con API key. Los usuarios que ya existen son
     # personas, de ahí el DEFAULT.
     ("usuario", "es_integracion", "BOOLEAN DEFAULT FALSE"),
+    # Nadie configura el WhatsApp del estudio hasta que la consola se lo permita.
+    ("usuario", "puede_configurar_whatsapp", "BOOLEAN DEFAULT FALSE"),
     # De qué reporte salió cada fila de la cartera. Las que ya están se
     # cargaron desde el Excel de Causas, de ahí el DEFAULT: marcarlas como
     # deducidas sería mentir sobre su procedencia.
@@ -239,6 +246,7 @@ INDICES_UNICOS_MAESTRA: list[tuple[str, ...]] = [
     ("ix_configuracion_smtp_cliente_id", "configuracion_smtp", "cliente_id"),
     ("ix_configuracion_google_cliente_id", "configuracion_google", "cliente_id"),
     ("ix_configuracion_whatsapp_cliente_id", "configuracion_whatsapp", "cliente_id"),
+    ("ix_configuracion_whatsapp_webhook_clave", "configuracion_whatsapp", "webhook_clave"),
     # Una factura VIVA por cliente y período: es lo que impide cobrar dos veces
     # el mismo mes si el job del día 1 se dispara dos veces. Parcial sobre las
     # no anuladas porque regenerar un mes anula la anterior y emite otra.

@@ -11,11 +11,11 @@ class WhatsappLog(BaseMaestra):
     """Un mensaje de WhatsApp: el que salió, el que llegó o el que falló.
 
     Es lo que dibuja la pantalla "WhatsApp" (la conversación, el gráfico y los
-    filtros), igual para Meta y para Twilio.
+    filtros), igual para todos los proveedores.
 
-    **Vive en la base principal** aunque tenga texto de los recordatorios: el
-    número emisor es uno solo para todos los estudios, la consola necesita verlos
-    juntos y un mensaje entrante puede no ser de ningún estudio reconocible. El
+    **Vive en la base principal** aunque tenga texto de los recordatorios: la
+    consola necesita verlos juntos, y lo que llega por las URL antiguas puede no
+    ser de ningún estudio reconocible. El
     aislamiento lo pone la consulta: la API de los estudios filtra SIEMPRE por el
     `cliente_id` del token (ver `app/api/v1/endpoints/whatsapp.py`).
 

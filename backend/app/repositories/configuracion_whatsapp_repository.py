@@ -6,40 +6,42 @@ from app.models.maestra.configuracion_whatsapp import ConfiguracionWhatsapp
 
 
 class ConfiguracionWhatsappRepository:
-    """Credenciales de WhatsApp (Meta): una fila global del sistema y, opcionalmente, una por cliente.
+    """La cuenta de WhatsApp de cada estudio. Vive en la base PRINCIPAL.
 
-    Vive en la base PRINCIPAL, así que la sesión que recibe es la maestra.
-    `cliente_id` va sin valor por defecto a propósito: quien llama tiene que
-    decir explícitamente si opera sobre la fila de un cliente o sobre la
-    global del sistema (`None`), y no caer en una por descuido.
+    Ningún método cae en la cuenta de otro: si el estudio no tiene la suya la respuesta
+    es None, y quien llama decide qué hacer con eso.
     """
 
     def __init__(self, db: Session):
         self.db = db
 
-    def get_or_create(self, cliente_id: Optional[int]) -> ConfiguracionWhatsapp:
-        query = self.db.query(ConfiguracionWhatsapp)
-        if cliente_id is None:
-            query = query.filter(ConfiguracionWhatsapp.cliente_id.is_(None))
-        else:
-            query = query.filter(ConfiguracionWhatsapp.cliente_id == cliente_id)
-
-        config = query.order_by(ConfiguracionWhatsapp.id).first()
-        if config is None:
-            config = ConfiguracionWhatsapp(cliente_id=cliente_id)
-            self.db.add(config)
-            self.db.commit()
-            self.db.refresh(config)
-        return config
-
-    def get_efectiva(self, cliente_id: int) -> ConfiguracionWhatsapp:
-        """La del cliente si la tiene; si no, la global del sistema."""
-        propia = (
+    def find_by_cliente(self, cliente_id: int) -> Optional[ConfiguracionWhatsapp]:
+        return (
             self.db.query(ConfiguracionWhatsapp)
             .filter(ConfiguracionWhatsapp.cliente_id == cliente_id)
             .first()
         )
-        return propia if propia is not None else self.get_or_create(None)
+
+    def find_by_clave(self, clave: str) -> Optional[ConfiguracionWhatsapp]:
+        """La del estudio dueño de esa URL de webhook."""
+        return (
+            self.db.query(ConfiguracionWhatsapp)
+            .filter(
+                ConfiguracionWhatsapp.webhook_clave == clave,
+                ConfiguracionWhatsapp.cliente_id.isnot(None),
+            )
+            .first()
+        )
+
+    def find_antigua_plataforma(self) -> Optional[ConfiguracionWhatsapp]:
+        """La cuenta que usaban todos antes. Solo para validar los callbacks de los
+        mensajes que salieron con ella: no se envía con esto."""
+        return (
+            self.db.query(ConfiguracionWhatsapp)
+            .filter(ConfiguracionWhatsapp.cliente_id.is_(None))
+            .order_by(ConfiguracionWhatsapp.id)
+            .first()
+        )
 
     def save(self, config: ConfiguracionWhatsapp) -> ConfiguracionWhatsapp:
         self.db.add(config)

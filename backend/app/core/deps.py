@@ -178,3 +178,12 @@ def get_usuario_actual(
     return usuario
 
 
+def require_configura_whatsapp(usuario: Usuario = Depends(get_usuario_actual)) -> Usuario:
+    """Solo quien tiene el permiso toca la cuenta de WhatsApp del estudio: con ella se
+    decide desde qué número se le escribe a la gente y quién paga los mensajes."""
+    if not usuario.puede_configurar_whatsapp:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tiene permiso para configurar el WhatsApp del estudio",
+        )
+    return usuario

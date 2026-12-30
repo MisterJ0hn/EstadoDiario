@@ -1,31 +1,24 @@
-"""Orquestación del webhook público de WhatsApp (`/api/v1/estado-diario/request-wa`).
+"""Webhook público de Meta, y lo que comparten los tres proveedores.
 
-Este módulo existe por una razón puntual: **el callback de Meta no trae JWT**,
-y sin JWT no hay guid de cliente, y sin guid no se sabe a qué base ir. Todo lo
-que hay acá es resolver esa pregunta antes de poder trabajar. La lógica de
-negocio —marcar leído, postergar, dejar la llamada en la bitácora— no cambió de
-lugar: sigue en `EstadoDiarioService.webhook_whatsapp`, sobre la base del cliente.
+**Quien llama es el proveedor y no trae JWT**, así que el estudio no puede salir de un
+token: sale de la URL. Cada uno tiene la suya, con una clave aleatoria
+(`ConfiguracionWhatsapp.webhook_clave`), y el callback se valida con los secretos de ESE
+estudio. A partir de ahí todo ocurre dentro de su base: un id de mensaje de otro estudio
+simplemente no existe ahí, de modo que nadie puede tocar lo ajeno ni con una firma válida.
 
-El orden importa por seguridad: **primero se valida la firma, después se busca
-el cliente.** Validar la firma solo necesita la configuración global (base
-principal), así que un callback falso se rechaza sin haber abierto una sola
-conexión contra la base de ningún estudio. Al revés, cualquiera que conociera la
-URL podría hacernos recorrer todas las bases con un id inventado.
+El orden importa: **primero se autentica, después se abre la base del cliente.**
 
-El mismo webhook recibe de Meta todo lo que pasa con la línea: respuestas, estados
-de entrega ("sent", "delivered", "read", "failed") y mensajes de texto libre. Todo
-eso queda en el registro que muestra la pantalla de WhatsApp (`_registrar`), pero
-solo las respuestas a un botón de un recordatorio HACEN algo; el resto se responde
-200 y nada más, porque Meta reintenta lo que contesta con error.
+**Las URL antiguas** (`/estado-diario/request-wa` y `request-tw`) eran una sola para
+todos. Siguen recibiendo, sin `cliente_id` en la configuración, solo las respuestas a los
+mensajes que salieron con la cuenta de la plataforma; el estudio se busca por el id del
+mensaje en `whatsapp_mensaje` (ver `WhatsappEnvio`). Se pueden quitar cuando ya nadie
+responda esos mensajes.
 
-Cómo se resuelve el cliente, en orden:
-
-1. `whatsapp_mensaje` en la base principal, que se escribe al enviar el mensaje
-   (ver `WhatsappService.enviar_pendientes`). Es una consulta y es el camino
-   normal.
-2. Si el id no está anotado, se recorren los clientes activos buscándolo, igual
-   que hace `app/jobs/enviar_recordatorios_whatsapp.py`. De paso rellena la
-   tabla: cada id se recorre una vez y nunca más.
+El webhook recibe todo lo que pasa con la línea: respuestas, estados de entrega
+("sent", "delivered", "read", "failed") y texto libre. Todo queda en el registro que
+muestra la pantalla de WhatsApp (`_registrar`), pero solo las respuestas a un botón de un
+recordatorio HACEN algo; el resto se responde 200 y nada más, porque Meta reintenta lo
+que contesta con error.
 """
 
 import json
@@ -42,7 +35,6 @@ from app.models.maestra.cliente import Cliente
 from app.models.maestra.whatsapp_envio import WhatsappEnvio
 from app.models.maestra.whatsapp_log import WhatsappLog
 from app.repositories.cliente_repository import ClienteRepository
-from app.repositories.estado_diario_agenda_repository import EstadoDiarioAgendaRepository
 from app.services import whatsapp_log_service
 from app.services.estado_diario_service import EstadoDiarioService
 from app.services.whatsapp_service import token_de_verificacion_valido, validar_firma_meta
@@ -75,11 +67,11 @@ class RespuestaBoton:
 
 
 def verificar_suscripcion(
-    db_maestra: Session, modo: Optional[str], token: Optional[str], desafio: Optional[str]
+    config, modo: Optional[str], token: Optional[str], desafio: Optional[str]
 ) -> str:
     """Respuesta al GET con que Meta comprueba la URL al suscribir el webhook:
     devuelve `hub.challenge` si el `hub.verify_token` es el configurado."""
-    if modo != "subscribe" or not token_de_verificacion_valido(db_maestra, token):
+    if modo != "subscribe" or not token_de_verificacion_valido(config, token):
         logger.warning("Verificación del webhook de WhatsApp rechazada (modo=%s)", modo)
         raise ForbiddenException("Token de verificación inválido")
     return desafio or ""
@@ -145,7 +137,7 @@ def _fecha_de_meta(valor) -> Optional[datetime]:
         return None
 
 
-def _registrar(cuerpo: dict) -> None:
+def _registrar(config, cuerpo: dict) -> None:
     """Deja en `whatsapp_log` los mensajes y los avisos de entrega del callback.
 
     Es solo registro: nada de lo que falle acá cambia la respuesta a Meta."""
@@ -160,6 +152,7 @@ def _registrar(cuerpo: dict) -> None:
                 for mensaje in valor.get("messages") or []:
                     whatsapp_log_service.registrar_recibido(
                         proveedor="meta",
+                        cliente_id=config.cliente_id,
                         numero=str(mensaje.get("from") or ""),
                         texto=_texto_recibido(mensaje),
                         mensaje_id=str(mensaje.get("id") or ""),
@@ -176,6 +169,7 @@ def _registrar(cuerpo: dict) -> None:
                     partes = [error.get("title") or error.get("message"), detalle]
                     whatsapp_log_service.actualizar_estado(
                         str(aviso.get("id") or ""), estado,
+                        cliente_id=config.cliente_id,
                         codigo=error.get("code"),
                         motivo=" · ".join(dict.fromkeys(str(p) for p in partes if p)),
                     )
@@ -184,20 +178,21 @@ def _registrar(cuerpo: dict) -> None:
 
 
 def procesar_callback(
-    db_maestra: Session, cuerpo: bytes, firma: Optional[str] = None
+    db_maestra: Session, config, cuerpo: bytes, firma: Optional[str] = None
 ) -> dict:
-    """Autentica el callback, ubica al cliente de cada respuesta y delega en su base.
+    """Autentica el callback y delega cada respuesta en la base del estudio.
+
+    `config` es la del estudio dueño de la URL, o la antigua de la plataforma.
 
     Devuelve `exito=True` con el motivo cuando el callback es legítimo pero no
     hay nada que hacer con él (sin respuestas, id desconocido): Meta reintenta lo
     que responde con error, y reintentar algo que no va a cambiar es ruido
     eterno. Solo la firma inválida corta con 403.
     """
-    motivo = validar_firma_meta(db_maestra, cuerpo, firma)
+    motivo = validar_firma_meta(config, cuerpo, firma)
     if motivo:
         # No queda en `api_llamado_estado_diario`: esa tabla vive en la base de
-        # un cliente y acá todavía no se sabe cuál (ni si existe). El log de la
-        # aplicación es el único lugar posible.
+        # un cliente y no se abre por un callback sin autenticar.
         logger.warning("Webhook de WhatsApp rechazado: %s", motivo)
         raise ForbiddenException("Firma de WhatsApp inválida")
 
@@ -208,23 +203,34 @@ def procesar_callback(
     if not isinstance(datos, dict):
         return _sin_procesar("El cuerpo no es un objeto JSON: nada que procesar")
 
-    _registrar(datos)
+    _registrar(config, datos)
 
     respuestas = extraer_respuestas(datos)
     if not respuestas:
         return _sin_procesar("Sin respuestas de botón (estados de entrega u otros): nada que procesar")
 
-    resultados: list[str] = []
-    for respuesta in respuestas:
-        guid = _resolver_cliente(db_maestra, respuesta.mensaje_id)
-        if guid is None:
-            resultados.append(_sin_procesar(f"No hay recordatorio con el mensaje {respuesta.mensaje_id}")["mensaje"])
-            continue
-        with sesion_tenant(guid) as db:
-            resultados.append(EstadoDiarioService(db).webhook_whatsapp(
-                respuesta.mensaje_id, respuesta.texto, respuesta.payload, respuesta.crudo
-            )["mensaje"])
+    resultados = [
+        aplicar_respuesta(db_maestra, config, r.mensaje_id, r.texto, r.payload, r.crudo)["mensaje"]
+        for r in respuestas
+    ]
     return {"exito": True, "mensaje": " | ".join(resultados)}
+
+
+# ── Común a los tres proveedores ──────────────────────────────────────────
+
+
+def aplicar_respuesta(
+    db_maestra: Session, config, mensaje_id: str, texto: str, payload: str,
+    crudo: dict, canal: str = "request-wa",
+) -> dict:
+    """Resuelve o posterga el recordatorio, en la base del estudio que corresponde."""
+    guid = _resolver_cliente(db_maestra, config.cliente_id, mensaje_id)
+    if guid is None:
+        return _sin_procesar(f"No hay recordatorio con el mensaje {mensaje_id}")
+    with sesion_tenant(guid) as db:
+        return EstadoDiarioService(db).webhook_whatsapp(
+            mensaje_id, texto, payload, crudo, canal=canal
+        )
 
 
 def _sin_procesar(mensaje: str) -> dict:
@@ -237,83 +243,27 @@ def _sin_procesar(mensaje: str) -> dict:
     return {"exito": True, "mensaje": mensaje}
 
 
-def _resolver_cliente(db_maestra: Session, mensaje_id: str) -> Optional[str]:
-    """Guid del cliente dueño del mensaje, o None si no lo reconoce nadie."""
-    # La más reciente: `mensaje_id` no es único (ver el modelo), por el mismo
-    # motivo por el que `find_by_mensaje_id` ordena igual del lado del cliente.
-    envio = (
-        db_maestra.query(WhatsappEnvio)
-        .filter(WhatsappEnvio.mensaje_id == mensaje_id)
-        .order_by(WhatsappEnvio.id.desc())
-        .first()
-    )
-    if envio is not None:
-        cliente = ClienteRepository(db_maestra).find_by_id(envio.cliente_id)
-        if cliente is not None:
-            return cliente.guid
-        # La fila apunta a un cliente que ya no está: se cae al recorrido, que
-        # como mucho no lo va a encontrar tampoco.
-        logger.warning(
-            "El envío %s apunta al cliente %s, que no existe", mensaje_id, envio.cliente_id
-        )
+def _resolver_cliente(
+    db_maestra: Session, cliente_id: Optional[int], mensaje_id: str
+) -> Optional[str]:
+    """Guid del estudio en cuya base hay que buscar el mensaje, o None.
 
-    return _buscar_recorriendo_clientes(db_maestra, mensaje_id)
-
-
-def _buscar_recorriendo_clientes(db_maestra: Session, mensaje_id: str) -> Optional[str]:
-    """Respaldo: abre cada base de cliente hasta encontrar el mensaje.
-
-    Cuando lo encuentra anota la fila que faltaba, así que cada mensaje paga este
-    recorrido una sola vez.
-
-    Una base caída no puede dejar sin respuesta a un callback que quizá era de
-    otro cliente: se registra y se sigue con el siguiente.
+    Con `cliente_id` (el dueño de la URL) no hay nada que averiguar. Sin él, el callback
+    es de la antigua cuenta de la plataforma y solo vale lo anotado en `whatsapp_mensaje`.
     """
-    for cliente in ClienteRepository(db_maestra).find_activos():
-        if cliente.estado_aprovisionamiento != Cliente.APROV_LISTO:
-            # Su base puede ni existir; intentar abrirla sería un error de
-            # conexión por cada callback.
-            continue
-        try:
-            with sesion_tenant(cliente.guid) as db:
-                agenda = EstadoDiarioAgendaRepository(db).find_by_mensaje_id(mensaje_id)
-                agenda_id = agenda.id if agenda else None
-        except Exception:
-            logger.exception(
-                "No se pudo revisar la base del cliente %s buscando el mensaje %s",
-                cliente.guid,
-                mensaje_id,
-            )
-            continue
-
-        if agenda_id is None:
-            continue
-
-        logger.info(
-            "Mensaje %s resuelto por recorrido: es del cliente %s", mensaje_id, cliente.guid
+    if cliente_id is None:
+        # La más reciente: `mensaje_id` no es único (ver el modelo).
+        envio = (
+            db_maestra.query(WhatsappEnvio)
+            .filter(WhatsappEnvio.mensaje_id == mensaje_id)
+            .order_by(WhatsappEnvio.id.desc())
+            .first()
         )
-        _anotar_envio_faltante(db_maestra, mensaje_id, cliente.cliente_id, agenda_id)
-        return cliente.guid
+        if envio is None:
+            return None
+        cliente_id = envio.cliente_id
 
-    return None
-
-
-def _anotar_envio_faltante(
-    db_maestra: Session, mensaje_id: str, cliente_id: int, agenda_id: int
-) -> None:
-    """Rellena `whatsapp_mensaje` con lo que el recorrido acaba de averiguar.
-
-    Que falle no cambia el resultado del callback, que ya está resuelto: solo
-    significa que el próximo del mismo mensaje vuelve a recorrer.
-    """
-    try:
-        db_maestra.add(WhatsappEnvio(
-            mensaje_id=mensaje_id,
-            cliente_id=cliente_id,
-            agenda_id=agenda_id,
-            fecha_envio=datetime.now(timezone.utc),
-        ))
-        db_maestra.commit()
-    except Exception:
-        db_maestra.rollback()
-        logger.exception("No se pudo anotar el envío %s encontrado por recorrido", mensaje_id)
+    cliente = ClienteRepository(db_maestra).find_by_id(cliente_id)
+    if cliente is None or cliente.estado_aprovisionamiento != Cliente.APROV_LISTO:
+        return None
+    return cliente.guid

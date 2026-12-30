@@ -64,10 +64,13 @@ class EstadoDiarioAgendaRepository:
             .first()
         )
 
-    def find_pendientes_whatsapp(self, ahora: datetime) -> list[EstadoDiarioAgenda]:
+    def find_pendientes_whatsapp(
+        self, ahora: datetime, desde: Optional[datetime] = None
+    ) -> list[EstadoDiarioAgenda]:
         """Recordatorios con WhatsApp programado, aún no enviados ni
-        finalizados, cuya hora de envío ya llegó."""
-        return (
+        finalizados, cuya hora de envío ya llegó. Con `desde`, los que vencían antes
+        quedan fuera."""
+        query = (
             self.db.query(EstadoDiarioAgenda)
             .filter(
                 EstadoDiarioAgenda.notificar_whatsapp.is_(True),
@@ -76,9 +79,10 @@ class EstadoDiarioAgendaRepository:
                 EstadoDiarioAgenda.fecha_hora_whatsapp.isnot(None),
                 EstadoDiarioAgenda.fecha_hora_whatsapp <= ahora,
             )
-            .order_by(EstadoDiarioAgenda.fecha_hora_whatsapp.asc())
-            .all()
         )
+        if desde is not None:
+            query = query.filter(EstadoDiarioAgenda.fecha_hora_whatsapp >= desde)
+        return query.order_by(EstadoDiarioAgenda.fecha_hora_whatsapp.asc()).all()
 
     def create(self, agenda: EstadoDiarioAgenda) -> EstadoDiarioAgenda:
         self.db.add(agenda)

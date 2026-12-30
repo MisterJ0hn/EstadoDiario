@@ -177,22 +177,18 @@ class WhatsappLogRepository:
             .first()
         )
 
-    def clientes_que_escribieron(self, numero: str, desde: datetime) -> list[int]:
-        """Qué estudios le enviaron algo a ese número desde `desde`."""
-        filas = (
-            self.db.query(WhatsappLog.cliente_id)
+    def le_escribio(self, cliente_id: int, numero: str) -> bool:
+        """¿El estudio le envió alguna vez un recordatorio a ese número?"""
+        return (
+            self.db.query(WhatsappLog.id)
             .filter(
+                WhatsappLog.cliente_id == cliente_id,
                 WhatsappLog.numero == numero,
                 WhatsappLog.mensaje_id.isnot(None),
                 WhatsappLog.tipo != WhatsappLog.TIPO_RECIBIDO,
-                WhatsappLog.cliente_id.isnot(None),
-                WhatsappLog.fecha_hora >= desde,
             )
-            .distinct()
-            .limit(2)
-            .all()
-        )
-        return [c for (c,) in filas]
+            .first()
+        ) is not None
 
     def contacto_de(self, cliente_id: int, numero: str) -> Optional[str]:
         """El nombre con que el estudio le escribió por última vez a ese número."""

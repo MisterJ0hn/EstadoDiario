@@ -1,4 +1,4 @@
-"""Envío programado de recordatorios por WhatsApp (Cloud API de Meta).
+"""Envío programado de recordatorios por WhatsApp, cada estudio con su propia cuenta.
 
 Uso:
     python -m app.jobs.enviar_recordatorios_whatsapp           # normal
@@ -16,13 +16,19 @@ import argparse
 import logging
 import sys
 
-from app.core.database import SesionMaestra, sesion_tenant
+from sqlalchemy import text
+
+from app.core.database import SesionMaestra, engine_maestro, sesion_tenant
 from app.core.logging_config import setup_logging
 from app.models.maestra.cliente import Cliente
 from app.repositories.cliente_repository import ClienteRepository
 from app.services.whatsapp_service import WhatsappService
 
 logger = logging.getLogger(__name__)
+
+# Identifica a este job entre los candados de PostgreSQL. Cualquier número sirve
+# mientras nadie más lo use.
+CANDADO = 72501
 
 
 def main() -> int:
@@ -31,6 +37,26 @@ def main() -> int:
     parser.parse_args()
 
     setup_logging()
+    # El cron pasa cada 5 minutos y, con la pausa entre mensajes de Whapi, una corrida
+    # larga puede no haber terminado: dos a la vez enviarían lo mismo dos veces. El
+    # candado es de la conexión, así que si el proceso muere se suelta solo.
+    with engine_maestro.connect() as conexion:
+        libre = conexion.execute(
+            text("SELECT pg_try_advisory_lock(:id)"), {"id": CANDADO}
+        ).scalar()
+        # Fuera de la transacción: queda abierta lo que dure el envío.
+        conexion.commit()
+        if not libre:
+            logger.info("La corrida anterior de WhatsApp todavía no termina: se omite esta")
+            return 0
+        try:
+            return _enviar_a_todos()
+        finally:
+            conexion.execute(text("SELECT pg_advisory_unlock(:id)"), {"id": CANDADO})
+            conexion.commit()
+
+
+def _enviar_a_todos() -> int:
     # Los recordatorios viven en la base de cada cliente: hay que recorrerlos
     # todos. Un cliente con la base caída no puede dejar sin enviar a los demás.
     # find_activos() deja fuera a los suspendidos: sus recordatorios quedan

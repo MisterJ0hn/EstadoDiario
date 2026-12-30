@@ -8,7 +8,6 @@ from admin_api.app.endpoints import (
     configuracion_google,
     configuracion_smtp,
     configuracion_transbank,
-    configuracion_whatsapp,
     facturacion,
     logs,
     pjud_logs,
@@ -34,5 +33,4 @@ api_router.include_router(pjud_logs.router)
 api_router.include_router(whatsapp_logs.router)
 api_router.include_router(configuracion_google.router)
 api_router.include_router(configuracion_smtp.router)
-api_router.include_router(configuracion_whatsapp.router)
 api_router.include_router(configuracion_transbank.router)
